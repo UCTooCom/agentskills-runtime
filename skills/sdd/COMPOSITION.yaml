@@ -1,40 +1,29 @@
 # ============================================================================
-# ⚠ 下方每个 plugin 步的 `plugin_route` 仍是**早期设计稿**（gen-{research,spec,design,task,code,test}），
-# 宿主侧从未注册这些路径（全仓搜不到实现），照它们调一律 404。
-# 六步的真实执行入口是宿主侧 `SddOrchestrationExecutor`（crontab scheme `sdd://<feature_name>`）：
-#   单步   POST /api/v1/uctoo/sdd/run-stage   {stage: "<本步名>", ...}
-#   异步整条 POST /api/v1/uctoo/sdd/run      {stage: "<起始步，可选>"}（不给 stage 则从 current_stage 续跑）
-#   工程      POST /api/v1/uctoo/sdd/start
-# 即"当前执行哪一步"由请求体的 `stage` 字段决定，不再靠 plugin_route 路由到不同 HTTP 路径。
-# 本文档当前的作用是**编排契约与验收口径**（step 名 / depends_on / input / acceptance_criteria），
-# 执行层与之对齐的方式是 `SddOrchestrationService.STAGES` + `subAgentForStage`，不是这条 route。
+# SDD 规范驱动开发 —— 六步编排契约（step / depends_on / condition / acceptance_criteria）
 #
-# SDD 规范驱动开发 —— 六步编排（方案 A 文件态格式：script / plugin / output）
-# 格式要素与 skills/long-running-task/COMPOSITION.yaml 完全一致：
-#   step_type / script / plugin_route / depends_on / condition /
-#   uses_tables / input / degradation_chain / acceptance_criteria
+# 注意：本文件是**编排契约与验收口径**，不是执行入口。真实执行入口在宿主侧：
+#   POST /api/v1/uctoo/sdd/run | run-stage | start | review | status
+#   执行层以 `SddOrchestrationService.STAGES` + `subAgentForStage` 为准。
+# 早期设计稿的 gen-* 路由从未实现，声明已删除，不再保留（详见 references/host-integration.md）。
 #
 # 落盘红线：阶段文档一律落 runtime 自有 specs/{feature_name}/，
 #           禁止落 .codeartsdoer/specs/（该目录归属 CodeArts Agent）。
 # 研究步红线：condition 只挂入口信号 ${input.enable_research}，
-#             绝不挂"文件是否存在"（否则首轮恒跳过，见 design.md §2.2.2 注）。
+#             绝不挂"文件是否存在"（否则首轮恒跳过）。
 #
-# 两张新表的写入责任方（ADR-001 v2 固化，填平"白名单列了但没人写"的悬空债）：
-#   sdd_projects        —— 每步推进 current_stage / round / status，由宿主侧
-#                          SddProjectsService 写入（“phase 推进”，禁止通用 edit）
-#   sub_agent_invocations —— 仅文档步（research/spec/design/task/test）派生时写，
-#                          由宿主侧 SubAgentInvocationsService 写入；
-#                          code 步按 v3 决策不派生子 agent，故不触碰本表
+# 两张新表的写入责任方（ADR-001 v2 固化）：
+#   sdd_projects          —— 由宿主侧 SddProjectsService 写入（phase 推进，禁止通用 edit）
+#   sub_agent_invocations —— 仅**真派生步**（research / test）派单时写；
+#                           spec/design/task（默认主 agent 直执行）与 code 步不触碰本表
 # ============================================================================
 
 name: sdd
 description: 规范驱动开发六步编排（研究可选 + 需求→设计→任务→编码→测试 + 输出聚合）
-version: 1.0.0
+version: 1.4.0
 
 steps:
   - name: research
     step_type: plugin
-    plugin_route: "/api/v1/uctoo/sdd/gen-research"
     depends_on: []
     condition: "${input.enable_research}"
     uses_tables:
@@ -56,14 +45,12 @@ steps:
 
   - name: spec
     step_type: plugin
-    plugin_route: "/api/v1/uctoo/sdd/gen-spec"
     depends_on:
       - research
     uses_tables:
       - agent_tasks
       - long_running_task_artifact
       - sdd_projects
-      - sub_agent_invocations
     input:
       feature_name: "${input.feature_name}"
       task_description: "${input.task_description}"
@@ -74,19 +61,18 @@ steps:
       - 产出 spec.md 且含六节（组件定位/领域术语/角色与边界/DFX/核心能力/数据约束）
       - 核心能力章节用 EARS 语法写验收条件
       - spec.md 落 long_running_task_artifact，usage=deliverable，stage=spec
-      - 子 agent sdd-spec-writer 真实派生且回传经契约校验通过
+      - 主 agent 按 prompts/spec.md 直执行，产物经 contracts/stage_contracts.json 校验通过（executor=host_direct）
+      - 缺 agent_id 时接口 400 / 异步路径显式失败（文档子 agent 声明已删除，不回退派生）
       - sdd_projects.current_stage 推进到 spec（revise 时 round 递增、stage 不倒退）
 
   - name: design
     step_type: plugin
-    plugin_route: "/api/v1/uctoo/sdd/gen-design"
     depends_on:
       - spec
     uses_tables:
       - agent_tasks
       - long_running_task_artifact
       - sdd_projects
-      - sub_agent_invocations
     input:
       feature_name: "${input.feature_name}"
       spec_path: "${spec.output}"
@@ -96,19 +82,18 @@ steps:
       - 产出 design.md，首章为"需求与存量功能关系分析（已实现/需扩展/需新增对比表）"
       - 主体覆盖实现模型/接口设计/数据模型/进度可观测/人在回路/防回退约束
       - design.md 落 long_running_task_artifact，usage=deliverable，stage=design
-      - 子 agent sdd-design-writer 真实派生且回传经契约校验通过
+      - 主 agent 按 prompts/design.md 直执行，产物经 contracts/stage_contracts.json 校验通过（executor=host_direct）
+      - 缺 agent_id 时接口 400 / 异步路径显式失败（文档子 agent 声明已删除，不回退派生）
       - sdd_projects.current_stage 推进到 design
 
   - name: task
     step_type: plugin
-    plugin_route: "/api/v1/uctoo/sdd/gen-task"
     depends_on:
       - design
     uses_tables:
       - agent_tasks
       - long_running_task_artifact
       - sdd_projects
-      - sub_agent_invocations
     input:
       feature_name: "${input.feature_name}"
       spec_path: "${spec.output}"
@@ -119,12 +104,12 @@ steps:
       - 产出 tasks.md，含"需求覆盖追踪矩阵"且每条 spec 需求至少被一个任务覆盖
       - 每条编码任务带语言标签 cangjie/web/app
       - tasks.md 落 long_running_task_artifact，usage=deliverable，stage=task
-      - 子 agent sdd-task-planner 真实派生且回传经契约校验通过
+      - 主 agent 按 prompts/task.md 直执行，产物经 contracts/stage_contracts.json 校验通过（executor=host_direct）
+      - 缺 agent_id 时接口 400 / 异步路径显式失败（文档子 agent 声明已删除，不回退派生）
       - sdd_projects.current_stage 推进到 task
 
   - name: code
     step_type: plugin
-    plugin_route: "/api/v1/uctoo/sdd/gen-code"
     depends_on:
       - task
     uses_tables:
@@ -152,7 +137,6 @@ steps:
 
   - name: test
     step_type: plugin
-    plugin_route: "/api/v1/uctoo/sdd/gen-test"
     depends_on:
       - code
     uses_tables:

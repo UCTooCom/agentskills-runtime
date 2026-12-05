@@ -146,7 +146,7 @@ func dispatch(parsed: CliArgs): Report {
 }
 
 func printUsage(): Unit {
-    println("AgentSkills Runtime Installer (ucInstaller)")
+    println("AgentSkills-runtime Installer (ucInstaller)")
     println("")
     println("用法:")
     println("  ucInstaller.exe                  启动 HTTP 安装引导服务（默认 :3000）")

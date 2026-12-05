@@ -5,7 +5,7 @@ package magic.app.services.bridge
 
 // 跳步校验里要用 ArrayList（本文件原先只用到 Array，故此前没引 std.collection）
 import std.collection.ArrayList
-import magic.tool.{SubAgentDispatchRequest, SubAgentDispatcher}
+import magic.tool.{SubAgentDispatchRequest, SubAgentDispatcher, SubAgentContractVerifier}
 import magic.app.services.uctoo.{
     SddProjectsService, CrontabService, LongRunningTaskArtifactService, AgentApprovalsService
 }
@@ -37,19 +37,23 @@ import magic.skill.SkillAwareAgent
  * 不向插件开放。因此「插件进程内调 SubAgentTool」在架构上不可实现，
  * 六步编排的真派生必须落在宿主侧（与 `lrt_composition_runner` 同层）。
  *
- * ## 每步做什么（两条路径）
- * - **派生步**（research/spec/design/task/test）：
+ * ## 每步做什么（三条路径）
+ * - **派生步**（research / test，以及文档步直执行关闭时的 spec/design/task）：
  *     查 agents 表（skill_name='sdd' + 子 agent 名）
  *     → AgentRuntimeBridge 造 Agent → AgentAsTool(Isolated) 真执行（T-15）
  *     → 派单前后写 sub_agent_invocations（beginInvocation / finishInvocation）
- * - **直执行步**（`code`，见 HOST_DIRECT_STAGES）：
+ * - **编码直执行步**（`code`，见 HOST_DIRECT_STAGES）：
  *     主 agent + 编程技能 + SOP（runHostDirectStage），**不派生、不写 sub_agent_invocations**
  *     —— 2026-09-27 拍板："换脑子的才派生，换说明书的用技能"，编码不需要换脑子。
+ * - **文档直执行步**（spec/design/task，见 DOC_DIRECT_STAGES）：
+ *     主 agent + `prompts/<stage>.md` + `contracts/stage_contracts.json`
+ *     （runDocDirectStage），按契约校验通过才落库推进；同样不写 sub_agent_invocations。
  *
- * 两条路径成功时都推进 sdd_projects 的 current_stage / status。
+ * 三条路径成功时都推进 sdd_projects 的 current_stage / status。
  *
  * 派生步的子 agent 缺失时由派发层**立即失败并提示**（T-15 红线：禁静默降级为"主 agent 自己写"）；
- * 直执行步的"主 agent 自己写"是**设计如此**，不是降级——但编程技能未挂载同样立即失败。
+ * 直执行步的"主 agent 自己写"是**设计如此**，不是降级——但编码步编程技能未挂载、
+ * 文档步输出契约缺失，同样立即失败。
  */
 public struct SddStageResult {
     public let stage: String
@@ -98,6 +102,21 @@ public class SddOrchestrationService {
      */
     public static let HOST_DIRECT_STAGES = ["code"]
 
+    /**
+     * **文档直执行**的阶段：spec / design / task。
+     *
+     * 依据（5 → 2 迁移）：这三步是同模型、同工具、产物已落盘的顺序文档步，属"换说明书"
+     * 而非"换脑子"，与 code 步判据一致；保留派生只增加上下文重建与契约误判成本。
+     * 真正需要派生的只剩 research（上下文隔离）与 test（独立评审）。
+     *
+     * 落地口径（Phase 3 已切换）：
+     *   - 默认直执行；缺 `agent_id` 时控制器 400、异步路径显式失败，**不再回退派生**；
+     *   - `skills/sdd/config.json` 的 `directDocStages=false` 仅作为**回滚开关**：
+     *     置 false 后需先把 agents 目录下三份声明文件恢复回来，否则派生会报"子 agent 未找到"；
+     *   - 输出契约来自 `contracts/stage_contracts.json`，缺失即显式失败，禁止静默放行。
+     */
+    public static let DOC_DIRECT_STAGES = ["spec", "design", "task"]
+
     /// 技能名：派生时用于限定子 agent 归属（约定即注册）
     public static let SKILL_NAME = "sdd"
 
@@ -128,7 +147,10 @@ public class SddOrchestrationService {
      * 删文件即下线，禁硬编码名单之外的名字）。
      *
      * code 步返回**空串**：该步由主 agent 直执行（见 `HOST_DIRECT_STAGES`），无子 agent。
-     * 调用方须先判 `isHostDirectStage`，不得拿空串去派单。
+     * spec/design/task 的三项仅作为**回滚路径**保留：三份声明文件已于 Phase 3 删除，
+     * 正常路径不会走到这里；只有在开关 `directDocStages=false` 且人工恢复了
+     * agents 目录下三份声明时才可能命中（见 `DOC_DIRECT_STAGES`）。
+     * 调用方须先判 `isHostDirectStage` / `isDocDirectStage`，不得拿空串去派单。
      *
      * 注：此处不可写该目录的通配形式（「agents/」后接星号点 md）——块注释内出现
      * 斜杠紧跟星号会被词法器识别为嵌套块注释起始，导致本注释无法闭合
@@ -152,6 +174,27 @@ public class SddOrchestrationService {
             }
         }
         false
+    }
+
+    /// 是否为**文档直执行**阶段（spec / design / task）。
+    public static func isDocDirectStage(stage: String): Bool {
+        for (s in SddOrchestrationService.DOC_DIRECT_STAGES) {
+            if (s == stage) {
+                return true
+            }
+        }
+        false
+    }
+
+    /**
+     * 文档步直执行开关：默认**开启**，配置在**技能级** `skills/sdd/config.json` 的
+     * `directDocStages`（不放 runtime 的 `.env`）。
+     *
+     * 置 `false` 即回退到"派生 spec/design/task 子 agent"的旧路径——用于灰度回滚，
+     * 不需要改代码。缺文件/缺键按 true 处理（目标态 5 → 2）。
+     */
+    public static func directDocStagesEnabled(): Bool {
+        SddStageAssets.directDocStagesEnabled()
     }
 
     /**
@@ -235,7 +278,8 @@ public class SddOrchestrationService {
         content: String,
         userId: String,
         taskId: String,
-        outputDir: String
+        outputDir: String,
+        executor!: String = ""
     ): String {
         let relPath = SddOrchestrationService.relativeArtifactPath(featureName, stage)
         let dir = SddOrchestrationService.resolveOutputDir(featureName, outputDir)
@@ -282,6 +326,11 @@ public class SddOrchestrationService {
             meta.put("feature_name", JsonString(featureName))
             meta.put("usage", JsonString("deliverable"))
             meta.put("source", JsonString("sdd-runStage"))
+            // 执行者审计：sub_agent（派生） / host_direct（主 agent 直执行）。
+            // 落 verification_result 而不是新列——长期任务产物表无 executor 列，复用它即可按此键统计。
+            if (!executor.isEmpty()) {
+                meta.put("executor", JsonString(executor))
+            }
             po.verificationResult = Some<String>(meta.toString())
 
             let r = this.artifactService.create(po, userId)
@@ -470,7 +519,8 @@ public class SddOrchestrationService {
      * @param taskId       本步任务 ID（agent_contexts 按 task_id 隔离）
      * @param parentTaskId 父任务 ID
      * @param outputDir    产物落盘目录
-     * @param agentId      主 agent 定义 id（仅 `code` 等直执行步需要，派生步忽略）
+     * @param agentId      主 agent 定义 id（`code` 步必需；spec/design/task 直执行时必需，
+     *                     缺省则回退派生子 agent）
      * @param language     语言标签 cangjie/web/app（仅 `code` 步用于选编程技能）
      */
     public func runStage(
@@ -500,6 +550,26 @@ public class SddOrchestrationService {
                 stage, featureName, question, userId, taskId, parentTaskId, outputDir,
                 agentId, language, sessionId: sessionId, notifyAgentId: notifyAgentId
             )
+        }
+
+        // 文档直执行步（spec/design/task）：默认直执行，缺 agent_id 显式失败
+        // （三份文档 agent 声明已下线，不再回退派生）。开关关闭仅用于回滚旧路径：
+        // 此时需先把 agents/*.md 恢复回来，再走下方派生分支。
+        if (SddOrchestrationService.isDocDirectStage(stage)) {
+            if (SddOrchestrationService.directDocStagesEnabled()) {
+                if (agentId.isEmpty()) {
+                    let msg = "stage '${stage}' 由主 agent 直执行，但未提供 agent_id（请在请求体或调度 parameters 中带上主 agent id）"
+                    LogUtils.error("[SddOrchestration] ${msg}")
+                    return emitAndReturn(stage, "main-agent", false, "", msg, 0, "",
+                        featureName, sessionId, notifyAgentId)
+                }
+                return this.runDocDirectStage(
+                    stage, featureName, question, userId, taskId, parentTaskId, outputDir,
+                    agentId, sessionId: sessionId, notifyAgentId: notifyAgentId
+                )
+            }
+            // 开关关闭 = 回滚：落到派生分支（要求 agents/*.md 已恢复）
+            LogUtils.warn("[SddOrchestration] stage '${stage}' 直执行已关闭，回退派生子 agent（需确保 agents/*.md 已恢复）")
         }
 
         let agentName = SddOrchestrationService.subAgentForStage(stage)
@@ -533,7 +603,7 @@ public class SddOrchestrationService {
         if (r.success) {
             // 产物落盘 + 入库。登记失败**不翻转本步成功**（编排主链路是子 agent 执行，
             // 产物登记属留痕），仅告警并让 artifactPath 留空，便于下游识别"无上游产物"。
-            artifactPath = this.persistArtifact(stage, featureName, r.output, userId, taskId, outputDir)
+            artifactPath = this.persistArtifact(stage, featureName, r.output, userId, taskId, outputDir, executor: "sub_agent")
 
             let adv = this.projectsService.advanceStage(featureName, stage, "running", userId)
             if (!adv.success) {
@@ -674,7 +744,7 @@ public class SddOrchestrationService {
         // 4) 产物落盘 + 推进阶段（与派生路径同口径：登记失败不翻转本步成功）
         var artifactPath = ""
         if (ok) {
-            artifactPath = this.persistArtifact(stage, featureName, output, userId, taskId, outputDir)
+            artifactPath = this.persistArtifact(stage, featureName, output, userId, taskId, outputDir, executor: "host_direct")
             let adv = this.projectsService.advanceStage(featureName, stage, "running", userId)
             if (!adv.success) {
                 let why = match (adv.reason) {
@@ -689,6 +759,153 @@ public class SddOrchestrationService {
 
         return emitAndReturn(stage, "main-agent", ok, output, error, durationMs, artifactPath,
             featureName, sessionId, notifyAgentId)
+    }
+
+    /**
+     * **文档直执行**阶段（spec / design / task）：主 agent 按 `prompts/<stage>.md` 撰写，
+     * 产物先过 `contracts/stage_contracts.json` 契约校验，通过才落库推进。
+     *
+     * 与编码直执行步的差异：
+     *   1. **不校验编程技能**（文档步不需要 cangjie-coder 等）；
+     *   2. 契约来自 `contracts/stage_contracts.json`，复用 `SubAgentContractVerifier.verifyWithContract`
+     *      （与派生步 `verify` 同一套规则引擎，避免"直执行无校验"的双标）；
+     *   3. 校验不通过 → 本步失败，**不落盘、不推进**，`verify_errors` 随 error 回传。
+     *
+     * 上下文隔离：每次调用都 `loadFromDatabase` 造新实例，只传提示词 + 上游产物路径。
+     *
+     * @param agentId 主 agent 定义 id —— 调用方已判定非空；此处仍做一次防御。
+     */
+    public func runDocDirectStage(
+        stage: String,
+        featureName: String,
+        question: String,
+        userId: String,
+        taskId: String,
+        parentTaskId: String,
+        outputDir: String,
+        agentId: String,
+        sessionId!: String = "",
+        notifyAgentId!: String = ""
+    ): SddStageResult {
+        let startMs = SddOrchestrationService.nowMillis()
+        if (agentId.isEmpty()) {
+            let msg = "stage '${stage}' 由主 agent 直执行，但未提供 agent_id（请在请求体或调度 parameters 中带上主 agent id）"
+            LogUtils.error("[SddOrchestration] ${msg}")
+            return emitAndReturn(stage, "main-agent", false, "", msg, 0, "", featureName, sessionId, notifyAgentId)
+        }
+
+        // 1) 契约必须存在：缺失 / 非法一律显式失败，禁止降级为"仅非空校验"
+        let contractOpt = SddStageAssets.contractFor(stage)
+        if (contractOpt.isNone()) {
+            let msg = "stage '${stage}' 缺少直执行输出契约：contracts/stage_contracts.json 未找到该阶段条目或文件非法。"
+                + "请确认 SDD_SKILL_ROOT 指向 skills/sdd 目录（或工作目录下存在 skills/sdd）"
+            LogUtils.error("[SddOrchestration] ${msg}")
+            return emitAndReturn(stage, "main-agent", false, "", msg, SddOrchestrationService.nowMillis() - startMs,
+                "", featureName, sessionId, notifyAgentId)
+        }
+        let contract = contractOpt.getOrThrow()
+
+        // 2) 造主 agent（新实例 = 上下文隔离，不复用上一次会话）
+        let loaded = AgentRuntimeBridge.instance.loadFromDatabase(agentId, userId: userId)
+        if (!loaded.success || loaded.data.isNone()) {
+            let why = match (loaded.reason) {
+                case Some(v) => v
+                case None => "unknown"
+            }
+            let msg = "主 agent 加载失败: agentId='${agentId}': ${why}"
+            LogUtils.error("[SddOrchestration] ${msg}")
+            return emitAndReturn(stage, "main-agent", false, "", msg, SddOrchestrationService.nowMillis() - startMs,
+                "", featureName, sessionId, notifyAgentId)
+        }
+        let agent = loaded.data.getOrThrow()
+
+        // 3) 提示词资产：prompts/<stage>.md 为唯一说明书；缺失时用内置最小 SOP 兜底并告警
+        var promptBody = SddStageAssets.promptFor(stage)
+        if (promptBody.isEmpty()) {
+            promptBody = "请按 SDD 阶段规范产出 ${stage} 文档，正文必须包含输出契约要求的全部章节，"
+                + "不得残留 TODO / 待补充 / TBD 等占位符。"
+        }
+        let prompt = SddOrchestrationService.buildDocDirectPrompt(
+            stage, featureName, question, outputDir, promptBody, contract.toString()
+        )
+
+        // 4) 执行：完整文档正文由主 agent 作为回复返回（宿主负责落盘 + 契约校验）
+        var output = ""
+        var error = ""
+        var ok = false
+        try {
+            let resp = agent.chat(AgentRequest(prompt))
+            output = resp.content
+            ok = resp.status == AgentResponseStatus.Success
+            if (!ok) {
+                error = "主 agent 执行未成功: status=${resp.status}"
+            }
+        } catch (e: Exception) {
+            error = "主 agent 执行异常: ${e.message}"
+            LogUtils.error("[SddOrchestration] ${error}")
+        }
+        let durationMs = SddOrchestrationService.nowMillis() - startMs
+
+        // 5) 契约校验：不通过 → 本步失败，不落盘不推进（与派生步"校验通过才采信"同口径）
+        if (ok) {
+            let verdict = SubAgentContractVerifier.verifyWithContract(output, contract)
+            if (!verdict.passed) {
+                let msg = "stage '${stage}' 产物未通过契约校验（contract_type=${verdict.contractType}）: ${verdict.errors}"
+                LogUtils.error("[SddOrchestration] ${msg}")
+                return emitAndReturn(stage, "main-agent", false, output, msg, durationMs, "",
+                    featureName, sessionId, notifyAgentId)
+            }
+        }
+
+        // 6) 产物落盘 + 推进阶段（登记失败不翻转本步成功，与派生路径同口径）
+        var artifactPath = ""
+        if (ok) {
+            artifactPath = this.persistArtifact(stage, featureName, output, userId, taskId, outputDir,
+                executor: "host_direct")
+            let adv = this.projectsService.advanceStage(featureName, stage, "running", userId)
+            if (!adv.success) {
+                let why = match (adv.reason) {
+                    case Some(v) => v
+                    case None => "unknown"
+                }
+                LogUtils.error("[SddOrchestration] advanceStage 失败 feature='${featureName}' stage='${stage}': ${why}")
+            }
+        } else {
+            LogUtils.error("[SddOrchestration] stage '${stage}' 文档直执行失败（不降级）: ${error}")
+        }
+
+        return emitAndReturn(stage, "main-agent", ok, output, error, durationMs, artifactPath,
+            featureName, sessionId, notifyAgentId)
+    }
+
+    /**
+     * 文档直执行步的上下文包：阶段角色 + 提示词资产 + 模板位置 + 输出契约 + 落盘口径。
+     *
+     * 与编码步同构，但**不传编程技能**，改为把 `contracts/stage_contracts.json` 的
+     * 阶段条目原样交给模型——契约是数据，模型读得到，宿主也按同一份数据校验，避免双写漂移。
+     */
+    private static func buildDocDirectPrompt(
+        stage: String,
+        featureName: String,
+        question: String,
+        outputDir: String,
+        promptBody: String,
+        contractJson: String
+    ): String {
+        let dir = if (outputDir.isEmpty()) { "specs/${featureName}/（runtime 工作目录下）" } else { outputDir }
+        let templateRel = SddStageAssets.templateRelFor(stage)
+        let templateLine = if (templateRel.isEmpty()) {
+            " 模板：按 prompts/${stage}.md 的章节要求自建。"
+        } else {
+            " 模板：skills/sdd/${templateRel}（复制后按需最小适配，不推倒重写）。"
+        }
+        let head = "[SDD 主 agent 直执行阶段：${stage}] 工程：${featureName}；产物目录：${dir}。"
+        let mode = " 本步**不派生子 agent**：由你（主 agent）按下方 SOP 直接撰写。"
+        let contractLine = " 输出契约（宿主会按此自动校验，不通过则本步失败且不推进）：${contractJson}。"
+        let ret = " 产物以**完整 markdown 正文**作为你的最终回复返回（宿主负责落盘与入库），"
+            + "禁止只回摘要、禁止只回路径。"
+        let sop = "\n\n[本阶段执行 SOP]\n" + promptBody
+        head + mode + templateLine + contractLine + ret + sop + "\n\n[本阶段任务]\n" + question
     }
 
     /**

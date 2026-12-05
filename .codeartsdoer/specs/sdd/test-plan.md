@@ -238,8 +238,8 @@
 - [ ] **12 条 REQ-SDD 均有对应执行结果**，其 EARS 验收条件全部通过或有显式豁免说明
 - [ ] P0 缺陷数 = 0；P1 缺陷全部有处置方案（修复或排期）
 - [ ] 复用项未被重写（COMPOSITION 引擎 / 决策框架 / 复用表 / 模板）
-- [ ] 表列扩张符合 `spec.md` §6.7：≤2 表 + ≤2 列
-- [ ] 六步走通 + 五步闸口可用 + revise/abandon 语义正确
+- [ ] 表/列扩张符合铁律 9「复用优先」：优先复用既有表/列；确需新建表/列时，design 已写明复用不成立的理由（旧版 ≤2 额度已作废）
+- [ ] 六步走通 + 四闸口可用（spec / design / task / code；research 不设闸口、test 为末步）+ revise/abandon 语义正确
 - [ ] `agents` 表 bundled 子 agent 双向同步生效（新增入库、删除软删）
 - [ ] coder 三技能无 `agents/`，`skill_name='cangjie-coder'` 为 0 行
 - [ ] 契约校验生效且**自动重派恰好 1 次**，无无限重试

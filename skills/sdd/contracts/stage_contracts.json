@@ -1,0 +1,44 @@
+{
+  "version": "1.0.0",
+  "description": "SDD 直执行文档步（spec/design/task）的输出契约。宿主 runDocDirectStage 直接读取本文件并用 SubAgentContractVerifier.verifyWithContract 校验，不通过则本步失败、不落库、不推进。修改章节名时必须同步 templates/ 对应标题。",
+  "stages": {
+    "spec": {
+      "kind": "markdown",
+      "template": "templates/spec_template.md",
+      "required_sections": [
+        "1. 组件定位",
+        "2. 领域术语",
+        "3. 角色与边界",
+        "4. DFX约束",
+        "5. 核心能力",
+        "6. 数据约束"
+      ],
+      "forbidden_placeholders": ["TODO", "待补充", "TBD", "xxx"],
+      "min_chars": 2000
+    },
+    "design": {
+      "kind": "markdown",
+      "template": "templates/design_template.md",
+      "required_sections": [
+        "一、需求与存量功能关系分析",
+        "二、增量设计方案"
+      ],
+      "forbidden_placeholders": ["TODO", "待补充", "TBD", "xxx"],
+      "min_chars": 2500
+    },
+    "task": {
+      "kind": "markdown",
+      "template": "templates/tasks-template.md",
+      "required_sections": [
+        "开发规范",
+        "任务总览",
+        "任务依赖关系图",
+        "任务详细说明",
+        "需求覆盖追踪矩阵",
+        "验收检查清单"
+      ],
+      "forbidden_placeholders": ["TODO", "待补充", "TBD", "xxx"],
+      "min_chars": 2000
+    }
+  }
+}

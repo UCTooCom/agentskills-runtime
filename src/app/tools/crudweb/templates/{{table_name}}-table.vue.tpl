@@ -19,7 +19,7 @@ import { useAxiosRepo } from '@pinia-orm/axios'
 import useLoading from '@/hooks/loading'
 import { useResponsive, useResponsiveSize } from '@/hooks/responsive'
 import { useUserStore } from '@/store'
-import { registerPageTool } from '@opentiny/next-sdk'
+import { registerPageTool } from '@/mcp-servers/registerPageTool'
 import { sleep } from '@/utils/base-utils'
 import EditForm from './edit-form.vue'
 
@@ -951,5 +951,37 @@ defineExpose({
   align-items: center;
   justify-content: space-between;
   margin-bottom: 15px;
+}
+
+/*
+ * 数据列单元格换行兜底。
+ *
+ * TinyGrid 基线样式 `.tiny-grid .tiny-grid-cell` 本身就是
+ * `white-space:normal; word-break:break-word`，长文本本可折行；
+ * 但列一旦挂上 `col__ellipsis` 类，其覆盖规则会强制
+ * `overflow:hidden; text-overflow:ellipsis; white-space:nowrap` 把内容压成一行省略号。
+ * 生成器已为每列显式写 `show-overflow="false"`，确保该类不生成；
+ * 这里再补齐断词、缩进与对齐，让超长内容在单元格内折行并完整显示。
+ *
+ * 表格整体 `align="center"`，长文本折行后居中会显得散乱，故改回左对齐；
+ * text-align 写在 `.tiny-grid-cell` 上，可覆盖 td 继承来的居中对齐。
+ */
+:deep(td.{{kebabTableName}}-cell) {
+  text-align: left;
+}
+
+:deep(td.{{kebabTableName}}-cell .tiny-grid-cell) {
+  text-align: left;
+  white-space: normal;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+  line-height: 1.4;
+  padding-top: 4px;
+  padding-bottom: 4px;
+}
+
+/* 编辑态：输入框宽度撑满单元格，避免折行后输入框与文字宽度不一致 */
+:deep(td.{{kebabTableName}}-cell .tiny-grid-input) {
+  width: 100%;
 }
 </style>

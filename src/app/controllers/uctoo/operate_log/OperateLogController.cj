@@ -14,6 +14,7 @@ import std.convert
 import stdx.encoding.json.{JsonValue, JsonObject, JsonString, JsonInt, JsonFloat, JsonBool, JsonArray}
 import magic.app.core.PermissionLevel
 import magic.app.utils.PermissionUtils
+import magic.log.LogUtils
 
 public class OperateLogController {
     private var service: OperateLogService
@@ -549,6 +550,24 @@ public class OperateLogController {
         if (let Some(deletedAt) <- map.get("deleted_at")) {
             // DateTime类型, 由数据库处理
         }
+        if (let Some(agentInstanceId) <- map.get("agent_instance_id")) {
+            let agentInstanceIdStr = agentInstanceId as String
+            if (let Some(s) <- agentInstanceIdStr) {
+                entity.agentInstanceId = Some<String>(s)
+            }
+        }
+        if (let Some(delegationId) <- map.get("delegation_id")) {
+            let delegationIdStr = delegationId as String
+            if (let Some(s) <- delegationIdStr) {
+                entity.delegationId = Some<String>(s)
+            }
+        }
+        if (let Some(actorType) <- map.get("actor_type")) {
+            let actorTypeStr = actorType as String
+            if (let Some(s) <- actorTypeStr) {
+                entity.actorType = Some<String>(s)
+            }
+        }
         return entity
     }
 
@@ -578,6 +597,9 @@ public class OperateLogController {
 
     private func parseIdsArray(idsStr: String): ArrayList<String> {
         let idArray = ArrayList<String>()
+        if (idsStr.isEmpty()) {
+            return idArray
+        }
         try {
             let jsonValue = JsonValue.fromStr(idsStr)
             if (jsonValue is JsonArray) {
@@ -585,7 +607,48 @@ public class OperateLogController {
                 for (item in arr.getItems()) {
                     if (item is JsonString) {
                         let jsonStr = item.asString()
-                        idArray.add(jsonStr.getValue())
+                        let val = jsonStr.getValue()
+                        if (!val.isEmpty()) {
+                            idArray.add(val)
+                        }
+                    } else if (item is JsonObject) {
+                        let obj = item.asObject()
+                        if (let Some(idsObj) <- obj.get("ids")) {
+                            if (idsObj is JsonArray) {
+                                let idsArr = idsObj.asArray()
+                                for (subItem in idsArr.getItems()) {
+                                    if (subItem is JsonString) {
+                                        let jsonStr = subItem.asString()
+                                        let val = jsonStr.getValue()
+                                        if (!val.isEmpty()) {
+                                            idArray.add(val)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            } else if (jsonValue is JsonObject) {
+                let obj = jsonValue.asObject()
+                if (let Some(idsVal) <- obj.get("ids")) {
+                    if (idsVal is JsonArray) {
+                        let idsArr = idsVal.asArray()
+                        for (item in idsArr.getItems()) {
+                            if (item is JsonString) {
+                                let jsonStr = item.asString()
+                                let val = jsonStr.getValue()
+                                if (!val.isEmpty()) {
+                                    idArray.add(val)
+                                }
+                            }
+                        }
+                    } else if (idsVal is JsonString) {
+                        let jsonStr = idsVal.asString()
+                        let val = jsonStr.getValue()
+                        if (!val.isEmpty()) {
+                            idArray.add(val)
+                        }
                     }
                 }
             }
@@ -593,7 +656,7 @@ public class OperateLogController {
             let parts = idsStr.split(",")
             for (part in parts) {
                 let trimmed = part.trimAscii()
-                if (!trimmed.isEmpty()) {
+                if (!trimmed.isEmpty() && trimmed != "[" && trimmed != "]" && trimmed != "{" && trimmed != "}") {
                     idArray.add(trimmed)
                 }
             }
@@ -625,7 +688,7 @@ public class OperateLogController {
             // 构建CSV内容
             let sb = StringBuilder()
             // 写入CSV头部
-            sb.append("id,module,operate,route,params,ip,method,creator,created_at,updated_at,deleted_at\n")
+            sb.append("id,module,operate,route,params,ip,method,creator,created_at,updated_at,deleted_at,agent_instance_id,delegation_id,actor_type\n")
 
             // 写入数据行
             for (entity in entities) {
@@ -640,6 +703,9 @@ public class OperateLogController {
                 sb.append("\"" + "${entity.createdAt.toString()}" + ",")
                 sb.append("\"" + "${entity.updatedAt.toString()}" + ",")
                 sb.append(if (let Some(v) <- entity.deletedAt) { "\"" + v.toString() + "\"," } else { "" })
+                sb.append(if (let Some(v) <- entity.agentInstanceId) { "\"" + v + "\"," } else { "" })
+                sb.append(if (let Some(v) <- entity.delegationId) { "\"" + v + "\"," } else { "" })
+                sb.append(if (let Some(v) <- entity.actorType) { "\"" + v + "\"," } else { "" })
                 sb.append("\n")
             }
 

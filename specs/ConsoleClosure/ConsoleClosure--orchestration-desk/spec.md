@@ -93,8 +93,8 @@
 - **权限管理员**：登记菜单、`permissions` 和 `role_has_permission`，确保菜单可见性与 API 授权一致。
 ## **3.2 外部系统**
 
-- **AgentSkills Runtime LRT API**：提供九个 LRT 业务动作，路径依据 `LongRunningTaskRoute.cj:43-80`。
-- **AgentSkills Runtime SDD API**：提供 `start`、`run`、`run-stage`、`review`、`status` 五个语义端点，路径依据 `SddOrchestrationRoute.cj:26-36`。
+- **AgentSkills-runtime LRT API**：提供九个 LRT 业务动作，路径依据 `LongRunningTaskRoute.cj:43-80`。
+- **AgentSkills-runtime SDD API**：提供 `start`、`run`、`run-stage`、`review`、`status` 五个语义端点，路径依据 `SddOrchestrationRoute.cj:26-36`。
 - **权限与菜单服务**：通过 C-024 提供动态菜单，并在 API 层执行权限校验。
 - **S5 系统运维与可观测**：提供并冻结 C-022，作为 S2 开工与 L2 集成验收的上游。
 - **主工程 ConsoleClosure**：维护依赖 DAG、C-007~C-012 契约与 L2/L3 组合验收，不介入 S2 内部交互设计。

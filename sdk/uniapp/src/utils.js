@@ -1,4 +1,4 @@
-// AgentSkills Runtime UniApp SDK Utils
+// AgentSkills-runtime UniApp SDK Utils
 // 通用工具函数
 
 import { DEFAULT_BASE_URL, DEFAULT_WS_URL, DEFAULT_TIMEOUT } from './constants.js';

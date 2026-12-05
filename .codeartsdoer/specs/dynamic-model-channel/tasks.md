@@ -200,3 +200,142 @@ T010 → T036 → T035 → T037        # 用户端聊天框切换器（REQ-DMC-0
 ### 已知限制（有明确原因，非半成品）
 - `PluginChatModel.asyncCreate` 明确抛 `ModelException`：宿主 core 未开放流帧工厂（`AsyncChatChunk` 构造是包级 `protected`）。插件侧 `chatStream` 已实现齐备，core 开放后只需解除这一处抛异常。
 - 插件轨切通道仍走 `LRT_MODEL_*`，未接通道注册表（模式 A 已接）。
+
+---
+
+## 待办追加（2026-11-28：通道状态灯误导修复 / 简化版）
+
+> 问题与完整方案见 `problem-analysis-20261128-channel-status-misleading.md`。
+> 2026-11-28 15:45 修订：复核 `health` 真实数据与 UMI 通路后，**撤销**原“新增 `availability_state` 派生状态映射”方案，改为**直接复用 `health` 字段**：后端写准 + catalog 原字段出口 + 前端按需读取。本轮只记录任务，不改 `.cj`、不代跑 `cjpm build`。
+
+| ID | 任务 | 改动点 | 验收 |
+|---|---|---|---|
+| T037-FIX-A | 文案止血：`ModelSwitch` tooltip 与首页卡片不再把 `enabled` 写成「可用」 | web 组件文案 | 绿灯不再被解释为“通道可用”；无需重编 runtime |
+| T038-A | 用户面 catalog 原字段返回 `health` / `probe_at`，继续不返回 base_url/secret_ref/api_key/config | `LlmChannelController.catalog` | 普通用户可读；响应保持 UMI 同构字段 |
+| T038-B | `App.vue` / `useWebmcpChatRuntime.ts` 透传 health，`ModelSwitch.vue` / `model-channel-card.vue` 按 `health.ok` 判灯并显示 detail | 前端四处 | status=enabled 但 health 失败/缺失时不再绿灯；两个入口表现一致 |
+| T038-C | 前端按需刷新 catalog（打开下拉 / 卡片激活 / 发送前，含最小节流） | `channelCatalog.ts`、两处入口 | 修正密钥或探活后，无需整页刷新即可看到最新 health |
+| T039-A | 周期探活空密钥 / 缺 default_model 时写失败 health 快照并更新 probe_at，禁止静默 continue 留下陈旧 `ok=true` | `channel_probe.cj` | 空密钥场景 health 不再保留旧 `ok=true`；不把 status 直接改 degraded |
+| T039-B | 聊天请求失败时节流写轻量 health 快照（可选） | runtime 聊天链路 | 单次请求失败能反映到 health；不瞬时改 status |
+| T039-C | 用户修正密钥后下一次探活恢复 `ok=true` | `channel_probe.cj` | health 可自愈 |
+| T040-A | 规格文档同步：REQ-DMC-021 / design §8 / §9.2 改为 health 用户可见同构字段 | `spec.md`、`design.md` | 规格与实现口径一致 |
+| T040-B | 前端 `llm_channel.ts` 注释去掉“health 属管理字段”口径 | `store/models/uctoo/llm_channel.ts` | 注释与 UMI 同构事实一致 |
+
+**依赖**：T038-A、T039-A/B/C 需要人工 `cjpm build` → 重新生成 runtime tarball → 重新 `pnpm build:pc` → 重装验证。T037-FIX-A、T038-B/C 可随 web 构建先行发布；但 runtime 未升级时 health 字段为空，前端按“未检测”显示非绿灯，不再误报绿灯。
+
+### 待办追加（2026-11-28 16:30：updated_at 维护规范修复）
+
+> 复核详见 `problem-analysis-20261128-channel-status-misleading.md` §17。`probe_at` 时区无问题（10-28 被误看成 11-28）；`updated_at` 确实未随探活更新。
+
+| ID | 任务 | 改动点 | 状态 / 验收 |
+|---|---|---|---|
+| T041-A | 探活写回补 `updated_at = DateTime.now()` | `LlmChannelDAO.updateChannelProbe` / `updateChannelStatusOnly` / `softDeleteModelChannelById` | 已落代码；重编 runtime 后探活，`updated_at` 与 `probe_at` 秒级一致 |
+| T041-B | Service 层注释明确 V4 五层写回口径 | `ChannelService.applyProbeResult` / `applyHealthStatus` | 已落代码；Service 不直接拼 SQL |
+| T041-C | 存量 `updated_at` 订正 | 数据订正 SQL（见 §17.6） | **未执行**：需用户明确授权写库后再跑 |
+| T041-D | crudgen 模板治理：软删/恢复/批量软删也维护 `updated_at` | `docs/uctoo-v4` 模板与生成器 | 待单独立项；影响全表，不在本次范围 |
+
+**依赖**：T041-A/B 随本轮 runtime 一起人工 `cjpm build` → tarball → `pnpm build:pc` → 重装验证。T041-C 必须与用户确认后执行。T041-D 是生成器层的全局规范缺口，另行排期。
+
+### 待办追加（2026-11-29：探活频率治理）
+
+> 复核详见 `problem-analysis-20261129-channel-probe-frequency.md`。用户诉求：**降低探活频率，只有「设 key / runtime 启动 / 聊天失败 / 后台任务失败」时才更新 `llm_channel`**。
+>
+> **两条事实纠正（先看，否则会改到无效的地方）**：
+> ① 探活**不在 `crontab` 表里** —— 该表 14 条任务全是别的，**没有通道探活任务**；改 crontab 配置对探活频率**零效果**。
+> ② 探活周期是 `main.cj:257` / `main.cj:449` 两处**硬编码 `sleep(Duration.second * 60)`**（两份几乎完全重复的代码），**无 env 可调** ⇒ 降频必须改代码。
+>
+> **实测现状**：周期 60 秒；21 通道中 19 个 secret 为空（不发请求，只 UPDATE + 1 行 WARN）、2 个有效（真发 HTTP + INSERT 历史表）。
+> 日均放大：**30,240 次 UPDATE `llm_channel`**、**2,880 次真实大模型请求**、**2,880 行 `llm_channel_health`**、**27,360 行 WARN 日志**；探活占当前日志 **15.3% 字节 / 16.7% 行数**；`llm_channel_health` 表已 **44,445 行且无清理**。
+>
+> **另核实**：用户列的 4 个触发点**当前一条都不存在**（`applyProbeResult` / `applyHealthStatus` 全仓无外部调用点）。其中「聊天失败写快照」即 **T039-B**，此前标为「可选」——**本轮起它是主路径，不再可选**。
+>
+> **✅ 2026-11-29 已实施**：用户拍板「周期兜底保留，但降低到更低的频率到 1 小时，然后按 P0 一起改」。下表状态已更新为实施结果，改动明细与设计决策见 `problem-analysis-20261129-channel-probe-frequency.md` §10。
+
+| ID | 任务 | 改动点 | 状态 / 验收 |
+|---|---|---|---|
+| T042-A | 探活周期改 env 可配，**默认 60 → 3600 秒**（用户拍板为 1 小时） | `config.cj`（`Config.parseIntEnv("CHANNEL_PROBE_INTERVAL_SEC", 3600)`）、`main.cj` 两处硬编码收敛 | ✅ **已落代码**：两处 `sleep(Duration.second * 60)` → `this.startChannelProbeScheduler()`；`CHANNEL_PROBE_INTERVAL_SEC=60` 可秒级回退，不必重新出包 |
+| T042-B | 「配置缺失」通道退出周期探活（不发请求、不 UPDATE、不 WARN）；刷新快照职责移交 T042-E-①/② | `channel_probe.cj` 探活主体重构 | ✅ **已落代码**：`probeHealthAll`（只探配置完整，周期兜底用）/ `probeWithCredentials`（执行端，凭证显式传入）/ `probeChannels`（降级为私有，只服务周期兜底）。`UPDATE llm_channel` 30,240 → 48 次/天；WARN 日志 27,360 → 0 行/天 |
+| T042-C | 熔断判定从「连续 3 次失败」改为「**时间窗内累计失败数**」，与周期解耦 | `channel_service.cj` `applyOutcome`（窗口 `CHANNEL_PROBE_FAIL_WINDOW_SEC` 默认 7200s） | ✅ **已落代码**：窗口内累加、窗口外归零重算。⚠️ 副作用见 §10.4 —— 纯周期路径凑不满阈值 3，摘除需至少一次真实调用失败（刻意设计，防抖动误摘）；想让纯周期也能摘除则 `=10800` |
+| T042-D | 探活历史只在「失败 / 状态变化」时落库，成功且 failStreak 未变只更新 `checked_at` | `channel_probe.cj`（`writeHealth` 调用条件） | ⏸ **本轮未做**（用户指令只做 P0）。当前为「成功必记、失败按 `CHANNEL_PROBE_HISTORY_THROTTLE_SEC` 节流」；完全实现可再省 ~48 行/天，收益已很小 |
+| T042-E-① | 用户保存 / 修改 key 后对该通道探活一次（异步，不阻塞保存响应） | **落点改为 `channel_registry.cj` 配置指纹机制**（原方案 CRUD 保存点在 crudgen `//#region AutoCreateCode` 内会被重新生成覆盖，且只覆盖 Controller 那条路径） | ✅ **已落代码**：`probeFingerprints` 指纹取 `base_url|secret_ref|api_key|default_model`；`load()` 改为「比指纹 → rebuild → 异步探活」。链路：`probeChangedChannels` → `probeChannelByCode`（实例方法解凭证）→ `ChannelProbe.probeWithCredentials`。覆盖**所有**改配置路径。改 key 后数秒内 `health`/`probe_at` 更新 |
+| T042-E-② | runtime 启动时对「enabled 且配置完整」的通道探活一次 | `channel_registry.cj` 首轮指纹全变 ⇒ `probeAllChannels()` | ✅ **已落代码**：由指纹机制首次 load 承担（视全部通道为「新增」），`main.cj` 不再单独探活（否则启动探两轮） |
+| T042-E-③ | 聊天调用失败时回写该通道 health（必要时翻 `status`）—— 即把 **T039-B 升级为主路径** | `WebMCPProtocol.cj:1795`（同步 catch）、`:2103`（流式 catch） | ✅ **已落代码**：与 T042-E-④ 共用 `ChannelService.applyOutcome` 单一入口；通道 code 由 `model.provider` 反查 + `ChannelRegistry.getChannel` 校验（查不到不猜、不误写） |
+| T042-E-④ | 后台任务遇大模型返回失败时回写该通道 health | `AgentExecutionExecutor.cj:175`（`Failed` 分支）、`:212`（外层 catch） | ✅ **已落代码**：`failureChannelCode` 声明在 try 之外（catch 看不到 try 块内局部变量） |
+| T042-F | 合并 `main.cj` 两份重复探活代码（抽成一个调度入口） | `main.cj` | ✅ **已落代码**：新增 `startChannelProbeScheduler()`，两个 init 重载共用一份；`spawn` 闭包只捕获 `let` |
+| T042-G | 失败回写入口节流（同一通道 N 秒内只写一次） | `channel_service.cj` `applyOutcome` | ✅ **已落代码（口径修正）**：节流落在**健康历史表插行**（`CHANNEL_PROBE_HISTORY_THROTTLE_SEC` 默认 60s）；`llm_channel.health` 每次失败都更新 —— 用户面状态必须准，不节流 |
+| T042-H | 压 `ChannelRegistry` 的 2 秒全表轮询（日均 43,200 次 SELECT + 43,200 次 rebuild + **43,200 行 INFO 日志**） | `channel_registry.cj` + `main.cj` + `LlmChannelDAO.cj` + `LlmChannelSnapshotPO.cj`/`LlmChannelStampPO.cj` + `config.cj` | ✅ **已落代码**（2026-12-01）：周期 2s → **300s**（env `CHANNEL_REGISTRY_REFRESH_INTERVAL_SEC`，热刷新可改）；两处重复 spawn → 顶层 `startChannelRegistryPoller()`；快照内容无变化 ⇒ **不换指针、不打 INFO**（逐字段 `sameAs`，不用 4 字段指纹）；`select *` → **显式 12 列**（新建轻量行 `LlmChannelSnapshotPO`，因 f_orm「非空字段缺列即抛」不能复用 `LlmChannelPO`）；**P1 两级探测 = `updated_at` 变更戳 + 零 DDL**（`LlmChannelStampPO` 窄行 ⇒ 稳态零全表读取、零重建、零日志）。⚠️ **零 DDL、零增量 SQL、无需 `loaddbinfo`**；⚠️ P1 机制由方案期的「`snapshot_version` 列 + 9 个 bump 点」改为「`updated_at` 变更戳」—— 因 crudgen 通用 CRUD 端点（`add`/`edit`/`delete`）挂载且**不 publish 事件**（会漏 bump ⇒ 快照永久陈旧）、`loaddbinfo` 重生成会与手写字段重名、且 300s 周期下增量收益仅 0.17 MB/天。详见 `problem-analysis-20261201-channel-registry-poll-frequency.md` §1.5 / §10 |
+
+**本轮新增配置**（`src/config/config.cj`，4 项）：
+
+| env | 默认 | 作用 |
+|---|---|---|
+| `CHANNEL_PROBE_INTERVAL_SEC` | **3600** | 周期兜底间隔（回退用 `=60`） |
+| `CHANNEL_PROBE_FAIL_THRESHOLD` | 3 | 熔断阈值（窗口内累计失败数） |
+| `CHANNEL_PROBE_FAIL_WINDOW_SEC` | 7200 | 失败计数窗口（判定时效与周期解耦） |
+| `CHANNEL_PROBE_HISTORY_THROTTLE_SEC` | 60 | 健康历史表插行节流 |
+| `CHANNEL_REGISTRY_REFRESH_INTERVAL_SEC` | **300** | **注册表兜底轮询周期**（T042-H；回退用 `=2`；热刷新改后下一轮即生效） |
+
+**依赖**：T042-A/B/C/E/F/G/H 已落代码，待人工 `cjpm build` → tarball → `pnpm build:pc` → 重装验证。**无新增 DDL / 无增量 SQL**。验收判据见 `problem-analysis-20261129-channel-probe-frequency.md` §8（6 条）与 `problem-analysis-20261201-channel-registry-poll-frequency.md` §10.4（8 条）。T042-D 未做。
+
+**回退手段**：`.env` 设 `CHANNEL_PROBE_INTERVAL_SEC=60` 即恢复旧频率（不必重新出包）；若事件驱动回写有异常，`applyOutcome` 是单一入口，回滚点集中。
+
+### 2026-11-29 编译轮修复（第 1 轮，4 errors / 2 根因）
+
+> 详见 `problem-analysis-20261129-channel-probe-frequency.md` §11。
+
+| 根因 | 报错 | 修法 |
+|---|---|---|
+| `f_orm.*` 传递引入了 `f_config.Config`，与 `magic.config.Config` 同名 ⇒ 裸名 `Config.` 歧义（3 处） | `error: ambiguous use of 'Config'` | 改用别名导入 `import magic.config.{Config as AppConfig}`（与 `main.cj` 等 7 处既有写法一致），3 处用法改 `AppConfig.` |
+| `ChannelRegistry.load()` 在**自身静态初始化的可达链**上（`init()` 的事件回调 → `refresh()` → `load()`），再经探活器调回 `ChannelRegistry.shared()` ⇒ 自引用 | `error: global/static variable 'INSTANCE' is used before initialization during initializing 'INSTANCE'` | 凭证改由注册表用**实例方法**（`this.resolveSecret` / `this.resolveBaseUrl`）解出，显式传给新增的 `ChannelProbe.probeWithCredentials(code, baseUrl, apiKey, modelId)`；`probeAllChannels()` / `probeOne()` 删除（成死代码）；`probeChannels` 降级为私有 |
+
+**连带收益**：后台探活线程不再需要查全表（凭证直接取自刚 rebuild 的内存快照）⇒ 初版为「避免重复全表 SELECT」而设的 `probeAllChannels` 分支变得多余。
+
+**待用户重跑**：`cd apps/agentskills-runtime && cjpm build`（本轮又改 3 个 `.cj` + `main.cj` 注释 1 处）。
+
+### 2026-11-29 编译轮修复（第 2 轮，2 errors / 1 根因）
+
+> 详见 `problem-analysis-20261129-channel-probe-frequency.md` §12。
+
+| 根因 | 报错 | 修法 |
+|---|---|---|
+| `startChannelProbeScheduler` 是**实例方法**，但两个 init 里的调用点（:251 / :433）**早于** `_agentLoadManager`（:259 / :441）与 `server`（:271 / :454）的赋值 ⇒ 仓颉禁止在成员变量未全部初始化前访问实例方法 | `error: 'startChannelProbeScheduler' is not allowed to be accessed before all member variables are initialized` | 该方法体**只用 `AppConfig` / `ChannelRegistry` / `ChannelProbe` 三个静态来源，不碰任何实例成员** ⇒ 从 `Application` 类内**移出为顶层 `func`**（同文件 `injectChannelAgentTools()` 已是同样形态），两处调用去掉 `this.` |
+
+**为什么不用「挪到 init 末尾」**：调度器的启动时机有语义（通道注册表 bootstrap 之后、Agent 加载之前），
+挪位置会改变启动顺序；而顶层函数既不挪时机又符合它本来的性质（不依赖实例状态）。
+
+**同族扫描**：写脚本扫全仓 `src/` + `skills/` + `libs/` 的所有 `init` 块，
+比对每个 `this.xxx()` 调用点与该 init 的成员赋值完成行 ⇒ **同类隐患 0 处**。
+
+**待用户重跑**：`cd apps/agentskills-runtime && cjpm build`（本轮只改 `src/app/main.cj` 1 个文件）。
+
+---
+
+### 2026-11-29 21:25 编译通过 → 验收测试用例已就绪
+
+**编译**：用户本地 `cjpm build` 通过，runtime 21:22:28 启动（日志 `logs/agentskills-runtime-20261129-212228.log`）。
+
+**交付物**
+
+| 文件 | 作用 |
+|---|---|
+| `apps/agentskills-runtime/scripts/verify_probe_governance.sh` | **只读**验证脚本（`snapshot` / `check` / `observe N` / `status` / `reset`）；自动从 `.env` 解析 `DATABASE_URL`，自动定位 psql |
+| `.codeartsdoer/specs/dynamic-model-channel/test-cases-20261129-probe-governance.md` | 测试用例文档：自动化 5 条 + 人工 5 条 + 存量问题 + 实测记录 |
+
+**AI 侧已实测通过**
+
+- **TC-06**（配置变更触发探活）：改 `ark` 的 `secret_ref` ⇒ 6 秒内 `probe_at`/`health.checked_at` 更新，`failStreak` 保持 1623 不变，**零外部请求**；已还原原值 `env:ARK_API_KEY`（全表核对 19 个通道 secret_ref 无残留）。
+- **TC-01~05**（自动化 5 条判据）：8 分钟观察窗口全 PASS —— 启动那一轮 19 行「配置缺失」之后再无新增探活；`updated_at`/`probe_at` 零变动；`llm_channel_health` 零新增；零状态翻转。
+
+**待用户验证**：TC-07（聊天失败回写）、TC-08（后台任务失败回写）、TC-09（`CHANNEL_PROBE_INTERVAL_SEC` 回退）、TC-10（熔断时间窗）—— 都需改配置或发真实请求，步骤见用例文档 §3。
+
+**两个查清的事实**
+
+1. **20/21 通道 degraded + `failStreak` 1099~1633 是 2026-10 存量脏数据**，非本轮引入（旧版对配置缺失通道是 `continue` 根本不写；本轮是 `countFailure:false` 只写快照不翻状态；本轮启动日志 0 条「状态 -> degraded」）。
+2. **「配置缺失」的真正原因不是 `api_key` 为空**：19/21 通道都有 `secret_ref`（统一 `env:XXX_API_KEY`），只是对应变量在 `.env` 里一个都没定义 ⇒ `resolveSecret()` 返空串。只有 `deepseek`/`toklens` 会被真实探测。
+
+**遗留缺陷（已修复，用户 22:20 拍板采纳）**：`applyOutcome()` 在 `countFailure=false` 分支原用 `streak = prevStreak` **保留旧值** ⇒ 用户给通道配好 key 后，**第一次探测失败就立刻 degraded**（failStreak 从 1600 起步，而旧语义需连续 3 次）。**已改为 `streak = 0`**（「没配 key」不是失败），并同步更新 `@param countFailure` 注释。
+
+- 位置：`src/model/channel/channel_service.cj` → `applyOutcome()` 的 `countFailure=false` 分支（1 行 + 注释）。
+- 附带收益：下一次启动全量校正会自动把 19 个通道的 2026-10 遗留 `failStreak` 脏数据清成 0，**无需手工清库**。
+- 注意：`status=degraded` 不会自动恢复 `enabled`（配置缺失仍不翻状态，配好 key 探测成功后才恢复），这是刻意的。
+- 静态自查：括号配平全 0、注释陷阱 0 处、同族 `countFailure` 7 处/`streak = prevStreak` 仅本处、`prevStreak` 仍在 `countFailure=true` 分支使用。
+- **待用户编译 + 重启验证**：重启后查 19 个 `secret_unavailable` 通道的 `health->>'failStreak'` 应为 `0`。详见 `problem-analysis-20261129-channel-probe-frequency.md` §13。

@@ -84,15 +84,19 @@ public func resolveRuntimeRoot(): String {
  */
 @When[cjc_version >= "1.0.0"]
 protected func newProcess(name: String, args: Array<String>, env!: Array<(String, String)> = [],
-                          redirectErr!: Bool = true, workingDirectory!: ?Path = None): SubProcess {
+                          redirectErr!: Bool = true, workingDirectory!: ?Path = None,
+                          stdInRedirect!: ProcessRedirect = ProcessRedirect.Pipe): SubProcess {
     let allEnv = HashMap(getVariables())
     allEnv.add(all: env)
+    // 修复（2026-11-28 cli_execute 阻塞）：默认 Pipe 保持既有行为，新增命名参数允许调用方传 Discard。
+    // psql/python 等交互命令在参数解析失败时会进入 REPL 等 stdin，Pipe 且无人写入/关闭 ⇒ 子进程永不退出，
+    // 连带 stdout/stderr 读管道线程永久阻塞。CliTool 传 Discard 后子进程 stdin 立即 EOF，交互态即刻退出。
     if (redirectErr) {
         return launch(
             name, args,
             workingDirectory: workingDirectory,
             environment: allEnv,
-            stdIn: ProcessRedirect.Pipe,
+            stdIn: stdInRedirect,
             stdOut: ProcessRedirect.Pipe,
             stdErr: ProcessRedirect.Pipe
         )
@@ -101,7 +105,7 @@ protected func newProcess(name: String, args: Array<String>, env!: Array<(String
             name, args,
             workingDirectory: workingDirectory,
             environment: allEnv,
-            stdIn: ProcessRedirect.Pipe,
+            stdIn: stdInRedirect,
             stdOut: ProcessRedirect.Pipe
         )
     }
@@ -114,14 +118,16 @@ protected func newProcess(name: String, args: Array<String>, env!: Array<(String
  */
 @When[cjc_version < "1.0.0"]
 protected func newProcess(name: String, args: Array<String>, env!: Array<(String, String)> = [],
-                          redirectErr!: Bool = true, workingDirectory!: ?Path = None): SubProcess {
+                          redirectErr!: Bool = true, workingDirectory!: ?Path = None,
+                          stdInRedirect!: ProcessRedirect = ProcessRedirect.Pipe): SubProcess {
     let allEnv = HashMap(getVariables())
     allEnv.add(all: env)
+    // 与 >= 1.0.0 分支同签名：stdInRedirect 默认 Pipe，CliTool 传 Discard 防交互命令永久等 stdin
     if (redirectErr) {
         return launch(
             name, args,
             environment: allEnv,
-            stdIn: ProcessRedirect.Pipe,
+            stdIn: stdInRedirect,
             stdOut: ProcessRedirect.Pipe,
             stdErr: ProcessRedirect.Pipe
         )
@@ -129,7 +135,7 @@ protected func newProcess(name: String, args: Array<String>, env!: Array<(String
         return launch(
             name, args,
             environment: allEnv,
-            stdIn: ProcessRedirect.Pipe,
+            stdIn: stdInRedirect,
             stdOut: ProcessRedirect.Pipe
         )
     }

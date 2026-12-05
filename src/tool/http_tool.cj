@@ -4,6 +4,7 @@
 package magic.tool
 
 import magic.core.tool.{ToolException, ToolResponse, ToolParameter}
+import magic.core.AgentSessionContext
 import magic.utils.http.HttpUtils
 import magic.jsonable.TypeSchema
 import magic.log.LogUtils
@@ -16,6 +17,10 @@ import std.convert.*
  * This tool is available to all skills and agents
  */
 public class HttpTool <: AbsTool {
+    /// per-agent 会话上下文（v1.4）：由 SkillAwareAgent 注册工具时注入，
+    /// 与 LRT 工具的上下文注入范式一致。全局单例不得作为 token 键来源。
+    private let _sessionContext: ?AgentSessionContext
+
     public static let NAME = "http_request"
     
     public static let DESC = """
@@ -24,8 +29,11 @@ public class HttpTool <: AbsTool {
     Use this tool to send HTTP requests to external APIs.
     """
 
-    public init() {
+    /// `sessionContext` 为命名可选参数：老调用方 `HttpTool()` 保持可用；
+    /// WebMCP 链路传 `Some(agentSessionContext)`，使每个 agent 实例持有自己的 token 键来源。
+    public init(sessionContext!: ?AgentSessionContext = None) {
         super()
+        this._sessionContext = sessionContext
         _extra = HashMap([
             ("filterable", "true"),
             ("terminal", "false"),
@@ -151,15 +159,30 @@ public class HttpTool <: AbsTool {
             }
             
             let tokenManager = TokenManager.getInstance()
-            let sessionContext = SessionContext.getInstance()
+            // v1.4：token 键由 per-agent 上下文派生，不读 WebMCPToolContext 的全局默认绑定。
+            // 每个 agent 实例持有自己的 _sessionContext，A/B 并发不会互相覆盖。
+            var tokenKey = ""
+            if (let Some(ctx) <- this._sessionContext) {
+                if (!ctx.userId.isEmpty()) {
+                    tokenKey = "u:" + ctx.userId
+                }
+            }
             
             if (!hasAuthorization && !tokenManager.isLoginEndpoint(url)) {
-                let tokenOpt = sessionContext.getAccessToken()
+                var tokenOpt: Option<String> = None
+                if (!tokenKey.isEmpty()) {
+                    tokenOpt = tokenManager.getAccessToken(tokenKey)
+                }
                 match (tokenOpt) {
                     case Some(token) =>
                         headers.add("Authorization", "Bearer ${token}")
-                        LogUtils.info("[HttpTool] Auto-injected Authorization header from session token")
-                    case None => ()
+                        LogUtils.info("[HttpTool] Auto-injected Authorization header from delegated token, tokenKey=${tokenKey}")
+                    case None =>
+                        if (tokenKey.isEmpty()) {
+                            LogUtils.info("[HttpTool] No agent session context, skip Authorization auto-inject")
+                        } else {
+                            LogUtils.info("[HttpTool] No delegated token for tokenKey=${tokenKey}, skip Authorization auto-inject")
+                        }
                 }
             }
             
@@ -219,13 +242,11 @@ public class HttpTool <: AbsTool {
                                 let tokenInfoOpt = tokenManager.parseLoginResponse(respObj)
                                 match (tokenInfoOpt) {
                                     case Some(tokenInfo) =>
-                                        let sessionIdOpt = sessionContext.getCurrentSessionId()
-                                        match (sessionIdOpt) {
-                                            case Some(sessionId) =>
-                                                tokenManager.setToken(sessionId, tokenInfo)
-                                                LogUtils.info("[HttpTool] Auto-saved token for session: ${sessionId}")
-                                            case None =>
-                                                LogUtils.info("[HttpTool] No session context, cannot save token")
+                                        if (tokenKey.isEmpty()) {
+                                            LogUtils.warn("[HttpTool] No agent session context, cannot save delegated token")
+                                        } else {
+                                            tokenManager.setToken(tokenKey, tokenInfo)
+                                            LogUtils.info("[HttpTool] Auto-saved delegated token, tokenKey=${tokenKey}")
                                         }
                                     case None => ()
                                 }

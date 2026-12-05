@@ -966,34 +966,63 @@ public class QueryResultWrap <: QueryResult {
     public func toMap(): HashMap<String, Any> {
         let map = HashMap<String, Any>()
         for ((column, index) in columnInfoMap) {
-            map[column] = match(columnInfos[index].typeName) {
+            // 上游 commit 9e3dc502「fix(orm): 修复 toMap 忽略列可空属性导致的异常」。
+            //
+            // 修复前：只按 `typeName` 字符串选访问器。真实驱动上报的都是 JDBC 风格的
+            // **非可空**类型名（`DateTime` / `Int32` / `Bool` / `String` …），
+            // 于是 f_orm 误判「该列非空」并调用会抛异常的 `get<T>()`。
+            // 结果集里只要有一行该列为 SQL NULL，`mapList()` 整批作废。
+            //
+            // 修复后：同时读驱动上报的 `ColumnInfo.nullable`，
+            // 可空列走 `getOrNull<T>()`（NULL 时返回 None，不再抛）。
+            //
+            // 注意：`SqlNullable*` / `Option<T>` 那批死分支上游明确「不敢删除」
+            // （历史原因：早期 std.database.sql 文档与 API 定义不明确），
+            // 故此处一并保留，保持与上游 master 逐字一致。
+            let columnInfo = columnInfos[index]
+            let nullable = columnInfo.nullable
+            map[column] = match(columnInfo.typeName) {
+                case 'SqlChar' | 'SqlVarchar' | 'String' | 'Rune' where nullable => getOrNull<String>(index)
                 case 'SqlChar' | 'SqlVarchar' | 'String' | 'Rune' => get<String>(index)
                 case 'SqlNullableChar' | 'SqlNullableVarchar' | 'Option<String>' | '?String' | 'Option<Rune>' | '?Rune' => getOrNull<String>(index)
+                case 'SqlClob' | 'InputStream' where nullable => getOrNull<InputStream>(index)
                 case 'SqlClob' | 'InputStream' => get<InputStream>(index)
                 case 'SqlNullableClob' => getOrNull<InputStream>(index)
+                case 'SqlBinary' | 'SqlVarBinary' | 'Array<Byte>' | 'Array<UInt8>' where nullable => getOrNull<Array<Byte>>(index)
                 case 'SqlBinary' | 'SqlVarBinary' | 'Array<Byte>' | 'Array<UInt8>' => get<Array<Byte>>(index)
                 case 'SqlNullableBinary' | 'SqlNullableVarBinary' | 'Option<Array<Byte>>' | 'Option<Array<UInt8>>' | '?Array<Byte>' | '?Array<UInt8>' => getOrNull<Array<Byte>>(index)
+                case 'SqlBlob' where nullable => getOrNull<InputStream>(index)
                 case 'SqlBlob' => get<InputStream>(index)
                 case 'SqlNullableBlob' => getOrNull<InputStream>(index)
+                case 'SqlDecimal' | 'Decimal' where nullable => getOrNull<Decimal>(index)
                 case 'SqlDecimal' | 'Decimal' => get<Decimal>(index)
                 case 'SqlNullableDecimal' | '?Decimal' | 'Option<Decimal>' => getOrNull<Decimal>(index)
+                case 'SqlBool' | 'Bool' where nullable => getOrNull<Bool>(index)
                 case 'SqlBool' | 'Bool' => get<Bool>(index)
                 case 'SqlNullableBool' | '?Bool' | 'Option<Bool>' => getOrNull<Bool>(index)
+                case 'SqlByte' | 'Byte' | 'UInt8' where nullable => getOrNull<UInt8>(index)
                 case 'SqlByte' | 'Byte' | 'UInt8' => get<UInt8>(index)
                 case 'SqlNullableByte' | '?Byte' | 'Option<Byte>' | '?UInt8' | 'Option<UInt8>' => getOrNull<UInt8>(index)
+                case 'SqlSmallInt' | 'Int16' where nullable => getOrNull<Int16>(index)
                 case 'SqlSmallInt' | 'Int16' => get<Int16>(index)
                 case 'SqlNullableSmallInt' | '?Int16' | 'Option<Int16>' => getOrNull<Int16>(index)
+                case 'SqlInteger' | 'Int32' where nullable => getOrNull<Int32>(index)
                 case 'SqlInteger' | 'Int32' => get<Int32>(index)
                 case 'SqlNullableInteger' | '?Int32' | 'Option<Int32>' => getOrNull<Int32>(index)
+                case 'SqlBigInt' | 'Int64' where nullable => getOrNull<Int64>(index)
                 case 'SqlBigInt' | 'Int64' => get<Int64>(index)
                 case 'SqlNullableBigInt' | '?Int64' | 'Option<Int64>' => getOrNull<Int64>(index)
+                case 'SqlReal' | 'Float32' where nullable => getOrNull<Float32>(index)
                 case 'SqlReal' | 'Float32' => get<Float32>(index)
                 case 'SqlNullableReal' | '?Float32' | 'Option<Float32>' => getOrNull<Float32>(index)
+                case 'SqlDouble' | 'Float64' where nullable => getOrNull<Float64>(index)
                 case 'SqlDouble' | 'Float64' => get<Float64>(index)
                 case 'SqlNullableDouble' | '?Float64' | 'Option<Float64>' => getOrNull<Float64>(index)
+                case 'SqlDate' | 'SqlTime' | 'SqlTimeTz' | 'SqlTimestamp' | 'SqlTimestampTz' | 'DateTime' where nullable => getOrNull<DateTime>(index)
                 case 'SqlDate' | 'SqlTime' | 'SqlTimeTz' | 'SqlTimestamp' | 'SqlTimestampTz' | 'DateTime' => get<DateTime>(index)
                 case 'SqlNullableDate' | 'SqlNullableTime' | 'SqlNullableTimeTz' | 'SqlNullableTimestamp' | 'SqlNullableTimestampTz' |
                      '?DateTime' | 'Option<DateTime>' => getOrNull<DateTime>(index)
+                case 'SqlInterval' | 'Duration' where nullable => getOrNull<Duration>(index)
                 case 'SqlInterval' | 'Duration' => get<Duration>(index)
                 case 'SqlNullableInterval' | '?Duration' | 'Option<Duration>' => getOrNull<Duration>(index)
                 case _ => throw SqlException("Unsupported typeName ${columnInfos[index].typeName}")

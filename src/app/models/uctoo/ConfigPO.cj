@@ -85,6 +85,30 @@ public class ConfigPO {
         @ORMField['last_synced_at']
     public var lastSyncedAt: Option<DateTime> = None<DateTime>
 
+        @ORMField['source_path']
+    public var sourcePath: Option<String> = None<String>
+
+        @ORMField['sync_status']
+    public var syncStatus: Option<String> = None<String>
+
+        @ORMField['last_sync_at']
+    public var lastSyncAt: Option<DateTime> = None<DateTime>
+
+        @ORMField['declared_value']
+    public var declaredValue: Option<String> = None<String>
+
+        @ORMField['effective_value']
+    public var effectiveValue: Option<String> = None<String>
+
+        @ORMField['pending_restart']
+    public var pendingRestart: Option<Bool> = None<Bool>
+
+        @ORMField['declared_hash']
+    public var declaredHash: Option<String> = None<String>
+
+        @ORMField['write_source']
+    public var writeSource: Option<String> = None<String>
+
     public init() {}
 
     public init(
@@ -108,7 +132,15 @@ public class ConfigPO {
                 description: Option<String>,
                 displayOrder: Option<Int32>,
                 editable: Option<Bool>,
-                lastSyncedAt: Option<DateTime>
+                lastSyncedAt: Option<DateTime>,
+                sourcePath: Option<String>,
+                syncStatus: Option<String>,
+                lastSyncAt: Option<DateTime>,
+                declaredValue: Option<String>,
+                effectiveValue: Option<String>,
+                pendingRestart: Option<Bool>,
+                declaredHash: Option<String>,
+                writeSource: Option<String>
     ) {
                 this.id = id
                 this.name = name
@@ -131,6 +163,14 @@ public class ConfigPO {
                 this.displayOrder = displayOrder
                 this.editable = editable
                 this.lastSyncedAt = lastSyncedAt
+                this.sourcePath = sourcePath
+                this.syncStatus = syncStatus
+                this.lastSyncAt = lastSyncAt
+                this.declaredValue = declaredValue
+                this.effectiveValue = effectiveValue
+                this.pendingRestart = pendingRestart
+                this.declaredHash = declaredHash
+                this.writeSource = writeSource
     }
 
     /// 序列化为 JsonValue
@@ -157,6 +197,14 @@ public class ConfigPO {
         map.add("display_order", optionToJsonValue(this.displayOrder))
         map.add("editable", optionToJsonValue(this.editable))
         map.add("last_synced_at", optionToJsonValue(this.lastSyncedAt))
+        map.add("source_path", optionToJsonValue(this.sourcePath))
+        map.add("sync_status", optionToJsonValue(this.syncStatus))
+        map.add("last_sync_at", optionToJsonValue(this.lastSyncAt))
+        map.add("declared_value", optionToJsonValue(this.declaredValue))
+        map.add("effective_value", optionToJsonValue(this.effectiveValue))
+        map.add("pending_restart", optionToJsonValue(this.pendingRestart))
+        map.add("declared_hash", optionToJsonValue(this.declaredHash))
+        map.add("write_source", optionToJsonValue(this.writeSource))
         return JsonObject(map)
     }
 
@@ -175,4 +223,23 @@ public class ConfigPO {
     }
 
 //#endregion AutoCreateCode
+
+    // ==================== DDL 新列 × 生成区（T-002 三态列） ====================
+    //
+    // 上方 `//#region AutoCreateCode` 区里与 8 个新列
+    // （source_path / sync_status / last_sync_at / declared_value /
+    //  effective_value / pending_restart / declared_hash / write_source）
+    // 相关的落位——8 个 `public var ... : Option<T>` 字段声明、构造函数参数与
+    // 赋值、`toJsonValue()` 里的 `map.add` —— **是 crudgen 从 db_info 自动生成的
+    // 产物，不是手工代码**。
+    //
+    // - 生成时机：T-003 重跑 `loaddbinfo → crudgen` 之后；
+    // - 增量机制：crudgen 只替换 `//#region` 与 `//#endregion` 之间的内容；
+    // - ⇒ 这部分**不要手工维护**，重跑 crudgen 会被覆盖。
+    //
+    // 真正的回灌点在**自定义区**（本 PO 无自定义方法，但同族的 `ConfigDAO.cj`
+    // 有 3 个手写 SELECT 的自定义查询方法）：DDL 每次新增列都需手工同步它们，
+    // 漏补的后果是查出的 PO 少字段 ⇒ 三态读出 `None`（静默缺值，不报错）。
+    //
+    // 核对清单见 `specs/system-config-sync-v1/test-report.md` §11。
 }

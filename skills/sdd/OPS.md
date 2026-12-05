@@ -11,7 +11,7 @@
 
 | 位置 | 承担什么 |
 |---|---|
-| `skills/sdd/`（插件） | 资产包：`SKILL.md` / `COMPOSITION.yaml` / `DATA_CONTRACT.yaml` / `agents/` / `prompts/` / `templates/` + 薄壳路由 |
+| `skills/sdd/`（插件） | 资产包：`SKILL.md` / `COMPOSITION.yaml` / `DATA_CONTRACT.yaml` / `agents/` / `prompts/` / `templates/` / `contracts/` / `references/` / `scripts/` / `evals/` + 薄壳路由 |
 | 宿主 `src/app/services/bridge/sdd_orchestration_service.cj` | 六步编排、真派生、产物落盘、闸口、事件 |
 
 原因：宿主向 L3 插件只暴露 `host.db` / `host.mcp` / `host.event` / `host.db_schema_lookup` /
@@ -69,9 +69,16 @@ cjpm build
 | `POST /api/v1/uctoo/sdd/review` | 闸口决策：`confirm` / `revise` / `abandon` |
 
 关键参数：
-- `agent_id`：**code 步必需**（主 agent 直执行，不派生编码子 agent，缺它显式失败）。
+- `agent_id`：**code 步必需**；spec/design/task 同样**必需**（缺省时接口直接 400，不回退派生子 agent）。
 - `language`：`cangjie` / `web` / `app`，决定加载哪个编程技能。
 - `auto=false`：每步跑完**停在闸口**（`awaiting_review`）等人决策；`auto=true` 自动推进。
+
+直执行配置：**技能级开关在 `skills/sdd/config.json`**（`directDocStages`），改完重启生效；**不要放进 runtime 的 `.env`**。`plugin.yaml` 的 `env:` 只注入 L3 插件子进程，宿主不读。
+
+| 配置 | 位置 | 默认 | 说明 |
+|---|---|---|---|
+| `directDocStages` | `skills/sdd/config.json` | `true` | 置 `false` **仅用于回滚**，必须同时恢复三份 `agents/*.md`，否则派生报"子 agent 未找到" |
+| `SDD_SKILL_ROOT` | OS 环境变量（可选，仅非标准部署） | 空 | 技能根目录绝对路径；留空则用工作目录下 `skills/sdd` |
 
 ---
 
@@ -79,7 +86,7 @@ cjpm build
 
 ### 4.1 `agents` 表里没有子 agent（最常见）
 
-症状：五个派生步全部报 "sub-agent not found"。
+症状：需要子 agent 的步（research / test；回滚模式下的 spec/design/task）报 "sub-agent not found"。
 
 排查顺序：
 1. 声明文件在不在：看各技能根目录下 `agents` 子目录里的 `.md`。
@@ -110,6 +117,15 @@ FROM public.sub_agent_invocations ORDER BY created_at DESC LIMIT 20;
 ```
 `contract_type = contract_absent` 表示这个子 agent **没配契约**（降级为仅非空校验）。
 
+### 4.2.1 文档直执行步（spec/design/task）报契约失败
+
+默认直执行路径读 `contracts/stage_contracts.json`，失败信息在 `stage` 返回的 `error` 里（含 `verify_errors`）：
+
+- `缺少直执行输出契约`：契约文件没打包 / `SDD_SKILL_ROOT` 指错 / JSON 非法 → 本步直接失败（**不会**降级放行）；
+- `产物未通过契约校验 ... missing section`：产物缺章节 / 有占位符 / 字数不足；
+- 排查：`node skills/sdd/scripts/validate_contracts.mjs` 先确认契约与模板/提示词一致；
+- 回滚到旧路径：先把三份 `agents/*.md` 从版本库恢复，再把 `skills/sdd/config.json` 的 `directDocStages` 改为 `false`（**仅回滚用**；正常路径缺 `agent_id` 直接 400）。
+
 ### 4.3 进度事件收不到
 
 - 聊天区（SSE）收不到：多半是没带 `session_id`，或 SSE 管理器未注入。
@@ -129,6 +145,7 @@ FROM public.sub_agent_invocations ORDER BY created_at DESC LIMIT 20;
 - 目录：runtime 自有 `specs/{feature_name}/`，**禁落 `.codeartsdoer/specs/`**。
 - 入库表 `long_running_task_artifact` 只有 11 列、**没有 usage / stage 列**：
   `stage` 维度记在 `verification_result` jsonb 里。别去加列。
+  `verification_result` 同时记 `executor`（`sub_agent` / `host_direct`），可按执行者统计。
 - revise 重做时上一版会归档成 `*.prev`，不会被静默覆盖。
 
 ### 4.6 手工执行 SQL 报 `操作符不存在: uuid = text`
@@ -153,13 +170,13 @@ FROM public.sub_agent_invocations ORDER BY created_at DESC LIMIT 20;
 | 6 | 状态不倒退 | `advanceStage` 只推进；revise 靠 `bumpRound` + 新 `task_id`，不改 `status` 语义 |
 | 7 | 确定性优先 | 落库走 `host.db` / 宿主 Service 语义方法；只有撰写/推理交给模型 |
 | 8 | COMPOSITION 真实 schema | `COMPOSITION.yaml` 用 long-running-task 同款要素 |
-| 9 | 子 agent 必须真派生 | `SubAgentDispatchServiceImpl.dispatch`；缺失**立即失败**，无静默降级 |
+| 9 | 真派生步必须真派生 | 仅 research / test 走 `SubAgentDispatchServiceImpl.dispatch`；spec/design/task/code 是**设计如此的主 agent 直执行**，文档步须过 `contracts/stage_contracts.json` 校验 |
 | 10 | 上下文隔离 | 一律 `SubAgentMode.Isolated` + 显式 question；`agent_contexts` 按 `task_id` 隔离 |
 | 11 | coder 技能无 `agents/` | `skills/{cangjie,web,app}-coder/` 三处均无该目录（cangjie-coder 的已删并并入四步工作流） |
 | 12 | 子 agent 只靠约定注册 | 唯一来源是各技能 `agents` 子目录；已于 2026-09-28 补齐"删除即下线"（软删） |
 | 13 | 禁改假加载入口 | 真入口是 `SkillManagementService.loadSkillsFromDirectory`；`src/skill/skill_loader.cj:55` 是桩 |
 | 14 | 二次开发底座优先 | 规范源 `uctoo-dev-manual` + `docs/uctoo-v4/*.md`；脚手架走 `loaddbinfo` → `plugingen`/`crudgen`/`crudweb`，禁手撸；插件下线走 `pluginuninstall`。见 `SKILL.md` 铁律 14 |
-| 15 | 大工程拆分为多子系统工程 | 拆分维度优先级（交付面→数据/领域→技术栈→人回路）、颗粒度红线、集成契约先定后动、L2 硬档位、主工程 `SPECS_INDEX.md` 目录与闸口同步。见 `SKILL.md「大工程拆分」` 与铁律 15 |
+| 15 | 大工程拆分为多子系统工程 | 拆分维度优先级（交付面→数据/领域→技术栈→人回路）、颗粒度红线、集成契约先定后动、L2 硬档位、主工程 `SPECS_INDEX.md` 目录与闸口同步。见 `references/large-projects.md` 与铁律 15 |
 
 ---
 
@@ -171,6 +188,9 @@ FROM public.sub_agent_invocations ORDER BY created_at DESC LIMIT 20;
 | 新增 `sdd://` 参数 | `SddParams` + `parseParameters` + `startPipeline` 的 `parameters` 三处 |
 | 改动阶段集合 | `SddOrchestrationService.STAGES` 唯一定义，别在控制器复制一份 |
 | 新增产物类型 | `artifactFileForStage` / `artifactTypeForStage`；`artifact_type` 只能取既有枚举 |
+| 改子 agent 契约或模板标题 | 跑 `node skills/sdd/scripts/validate_contracts.mjs`，全绿再提交（契约与模板标题必须逐字一致） |
+| 改文档步契约（`contracts/stage_contracts.json`） | 同步 `templates/` 对应标题与 `prompts/<stage>.md` 的契约段，再跑校验脚本（三处必须一致） |
+| 文档子 agent 声明（已删除） | Phase 3 已删除三份 `agents/sdd-{spec-writer,design-writer,task-planner}.md`；回滚时从版本库恢复并置 `directDocStages=false`，再触发同步恢复 `agents` 表记录（`source_path` 匹配） |
 | 删子 agent 声明文件 | 重启或触发同步即下线（软删）；确认 `SELECT ... FROM agents WHERE source_path LIKE ...` |
 | 新增模块 / 表 CRUD / 管理界面 / 插件 | 先跑 `loaddbinfo` + `plugingen`/`crudgen`/`crudweb` 出骨架再改（手动补亦可，但须严格参照生成逻辑补全五层所有位置，禁止只改一半）；`plugingen --mode process` 出的是独立 cjpm 工程，要单独 `cd skills/<name> && cjpm build` |
 | 删除插件 | 走 `pluginuninstall`（运行时/静态资产/DB 痕迹三层）；手删 `skills/{name}/` 会留下 `agent_skills` / `permissions` / `i18` 残留 |

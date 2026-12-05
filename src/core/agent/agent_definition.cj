@@ -9,6 +9,7 @@ import std.fs.{File, Path}
 import std.time.DateTime
 import stdx.encoding.json.*
 import magic.jsonable.JsonUtils
+import magic.log.LogUtils
 import magic.skill.infrastructure.utils.MarkdownUtils
 
 /**
@@ -64,15 +65,64 @@ public struct AgentPermission {
     }
     
     /**
-     * 解析权限字符串，格式："resource:action"
+     * 将能力声明规范化为 RBAC 三段式谓词（T-09 / design §4.4）。
+     * - 单星号 / 斜杠星号旧写法 => "*:*:*"（后者记 warning）
+     * - "tool:*" / "menu:*" => "tool:*:*" / "menu:*:*"
+     * - 已三段式    => 原样
+     * - 其余两段式  => 原样保留，由存量迁移任务（T-31）单独处理，不在本函数改语义
+     * 返回 None 表示格式非法，调用方按默认拒绝处理。
+     */
+    public static func normalizeCapability(raw: String): Option<String> {
+        let trimmed = raw.trimAscii()
+        if (trimmed.isEmpty()) {
+            return None<String>
+        }
+        if (trimmed == "*") {
+            return Some("*:*:*")
+        }
+        if (trimmed == "/*") {
+            LogUtils.warn("[AgentPermission] legacy wildcard capability normalized to full access: ${raw}")
+            return Some("*:*:*")
+        }
+        let parts = trimmed.split(":")
+        if (parts.size == 2) {
+            let resource = parts.get(0).getOrThrow()
+            let action = parts.get(1).getOrThrow()
+            if (resource.isEmpty() || action.isEmpty()) {
+                return None<String>
+            }
+            if (action == "*" && (resource == "tool" || resource == "menu")) {
+                return Some("${resource}:*:*")
+            }
+            return Some("${resource}:${action}")
+        }
+        if (parts.size == 3) {
+            let p0 = parts.get(0).getOrThrow()
+            let p1 = parts.get(1).getOrThrow()
+            let p2 = parts.get(2).getOrThrow()
+            if (p0.isEmpty() || p1.isEmpty() || p2.isEmpty()) {
+                return None<String>
+            }
+            return Some("${p0}:${p1}:${p2}")
+        }
+        // 一段（非通配）或四段以上一律视为非法，默认拒绝
+        None<String>
+    }
+
+    /**
+     * 解析权限字符串，支持两段式存量声明与三段式 RBAC 名（含通配）。
+     * 三段式在内部折叠为 resource="前两段"、action="末段"，
+     * toString() 仍还原为原三段式，保证序列化与 DataMapper 往返一致。
      */
     public static func parse(permissionStr: String): Option<AgentPermission> {
-        let parts = permissionStr.split(":")
-        if (parts.size == 2) {
-            let resource = parts.get(0)
-            let action = parts.get(1)
-            if (resource.isSome() && action.isSome()) {
-                return Some(AgentPermission(resource.getOrThrow(), action.getOrThrow()))
+        if (let Some(normalized) <- normalizeCapability(permissionStr)) {
+            let parts = normalized.split(":")
+            if (parts.size == 2) {
+                return Some(AgentPermission(parts.get(0).getOrThrow(), parts.get(1).getOrThrow()))
+            }
+            if (parts.size == 3) {
+                let resource = "${parts.get(0).getOrThrow()}:${parts.get(1).getOrThrow()}"
+                return Some(AgentPermission(resource, parts.get(2).getOrThrow()))
             }
         }
         return None

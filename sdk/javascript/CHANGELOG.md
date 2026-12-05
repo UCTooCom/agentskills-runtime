@@ -104,7 +104,7 @@ See [MIGRATION.md](./MIGRATION.md) for detailed migration instructions.
 ### Fixed
 - **searchSkills method**: Changed from GET to POST request to match API contract
 - **searchSkills method**: Now supports `query`, `source`, and `limit` parameters
-- Improved compatibility with AgentSkills Runtime v0.0.1
+- Improved compatibility with AgentSkills-runtime v0.0.1
 
 ### Changed
 - `searchSkills(query: string)` → `searchSkills(options: { query: string; source?: string; limit?: number } | string)`

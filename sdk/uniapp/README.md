@@ -1,10 +1,10 @@
-# AgentSkills Runtime UniApp SDK
+# AgentSkills-runtime UniApp SDK
 
-轻量级 SDK，用于在 UniApp 应用中与 AgentSkills Runtime 通信，实现与 AI agent 的实时聊天功能。
+轻量级 SDK，用于在 UniApp 应用中与 AgentSkills-runtime 通信，实现与 AI agent 的实时聊天功能。
 
 ## 功能特性
 
-- **HTTP API 通信**：与 AgentSkills Runtime 的 REST API 进行通信
+- **HTTP API 通信**：与 AgentSkills-runtime 的 REST API 进行通信
 - **WebSocket 实时通信**：实现与 AI agent 的实时聊天
 - **心跳机制**：保持 WebSocket 连接的稳定性
 - **自动重连**：WebSocket 连接断开时自动重连
@@ -39,7 +39,7 @@ src/
 
 1. 在 HBuilderX 中打开你的项目
 2. 点击「工具」→「插件安装」
-3. 搜索「AgentSkills Runtime UniApp SDK」并安装
+3. 搜索「AgentSkills-runtime UniApp SDK」并安装
 
 ## 使用方法
 
@@ -50,7 +50,7 @@ import { createClient } from '@/uni_modules/agentskills-runtime-uniapp-sdk/src/i
 
 // 创建客户端实例
 const client = createClient({
-  baseUrl: 'http://127.0.0.1:8080', // AgentSkills Runtime API 地址
+  baseUrl: 'http://127.0.0.1:8080', // AgentSkills-runtime API 地址
   timeout: 30000 // 请求超时时间
 });
 
@@ -149,7 +149,7 @@ async function executeSkill() {
 
 | 选项 | 类型 | 默认值 | 描述 |
 |------|------|--------|------|
-| baseUrl | string | 'http://127.0.0.1:8080' | AgentSkills Runtime API 基础 URL |
+| baseUrl | string | 'http://127.0.0.1:8080' | AgentSkills-runtime API 基础 URL |
 | wsUrl | string | 'ws://127.0.0.1:8080/ws/chat' | WebSocket 连接 URL |
 | authToken | string | undefined | 认证令牌 |
 | timeout | number | 30000 | 请求超时时间（毫秒） |
@@ -330,11 +330,11 @@ button {
 
 ## 注意事项
 
-1. **确保 AgentSkills Runtime 已启动**：在使用 SDK 前，确保 AgentSkills Runtime 服务已在指定的地址和端口上运行
+1. **确保 AgentSkills-runtime 已启动**：在使用 SDK 前，确保 AgentSkills-runtime 服务已在指定的地址和端口上运行
 
 2. **网络权限**：确保你的 UniApp 应用有网络访问权限
 
-3. **跨域问题**：如果 AgentSkills Runtime 运行在不同的域名或端口上，可能需要配置 CORS
+3. **跨域问题**：如果 AgentSkills-runtime 运行在不同的域名或端口上，可能需要配置 CORS
 
 4. **WebSocket 支持**：确保目标平台支持 WebSocket（微信小程序、App、H5 等均支持）
 

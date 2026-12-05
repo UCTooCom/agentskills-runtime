@@ -138,7 +138,11 @@ public class CliTool <: NativeFuncTool {
                 actualArgs,
                 env: envVars,
                 redirectErr: true,
-                workingDirectory: workingDir
+                workingDirectory: workingDir,
+                // 修复（2026-11-28 psql 交互态阻塞）：stdin 用 Discard 而非 Pipe。
+                // CliTool 从不向 stdin 写入，Pipe 模式会让 psql/python 等交互命令在参数解析失败时
+                // 进入 REPL 等待 stdin，永久不退出；Discard 令子进程 stdin 立即 EOF，交互态即刻返回。
+                stdInRedirect: ProcessRedirect.Discard
             )
 
             let result = if (captureOutput) {
@@ -377,8 +381,24 @@ public class CliTool <: NativeFuncTool {
         return None
     }
 
+    /**
+     * 带超时回收的命令执行（2026-11-28 cli_execute 阻塞修复）。
+     *
+     * 旧实现的两个致命点：
+     *  1. stdoutFuture.get() / stderrFuture.get() 用无超时版本——子进程活着、管道未 EOF 时永久阻塞；
+     *  2. wait 超时抛异常后不 terminate 子进程——psql/cmd.exe 与读管道线程泄漏。
+     *
+     * 新实现：
+     *  - wait 用 try/catch 包住，超时（TimeoutException）即 terminate(force: true) 强杀进程；
+     *  - Future.get 用带超时版本，超时 cancel 读线程；
+     *  - 无论如何都在超时时返回 exitCode=-1 和明确的 timeout 标记，绝不让 agent 工具调用永久挂起。
+     *
+     * 注意：Duration 属 std.core（默认可见）；TimeoutException 属 std.core，用 catch(Exception) 统一兜。
+     */
     protected static func executeWithCapture(subProcess: SubProcess, timeout: Int64): ExecutionResult {
         let timeoutDuration = Duration.second * timeout
+        // 读管道的额外排空窗口：进程被杀后管道会 EOF，给 2s 让读线程正常收尾拿全量输出。
+        let drainDuration = Duration.second * 2
 
         let stdoutFuture = spawn {
             => readStreamToEnd(subProcess.stdOutPipe)
@@ -388,17 +408,59 @@ public class CliTool <: NativeFuncTool {
             => readStreamToEnd(subProcess.stdErrPipe)
         }
 
-        let exitCode = subProcess.wait(timeout: timeoutDuration)
+        var exitCode: Int64 = -1
+        var timedOut = false
+        try {
+            exitCode = subProcess.wait(timeout: timeoutDuration)
+        } catch (ex: Exception) {
+            timedOut = true
+            LogUtils.warn("[CliTool] wait timeout/failed (${ex.message}), terminating process forcefully")
+            CliTool.terminateQuietly(subProcess)
+        }
 
-        let stdout = stdoutFuture.get()
-        let stderr = stderrFuture.get()
+        // 带超时 get：进程已 terminate，管道应很快 EOF；仍卡住则 cancel 读线程并降级返回。
+        var stdout = ""
+        var stderr = ""
+        try {
+            stdout = stdoutFuture.get(drainDuration)
+        } catch (ex: Exception) {
+            stdoutFuture.cancel()
+            LogUtils.warn("[CliTool] stdout drain timeout, reader cancelled")
+        }
+        try {
+            stderr = stderrFuture.get(drainDuration)
+        } catch (ex: Exception) {
+            stderrFuture.cancel()
+            LogUtils.warn("[CliTool] stderr drain timeout, reader cancelled")
+        }
 
+        if (timedOut) {
+            let note = "[CliTool] command timed out after ${timeout}s, process terminated"
+            let errText = if (stderr.isEmpty()) { note } else { "${stderr}\n${note}" }
+            return ExecutionResult(-1, stdout, errText)
+        }
         return ExecutionResult(exitCode, stdout, stderr)
+    }
+
+    /** terminate 的静默包装：进程可能已退出，terminate 会抛 ProcessException，这里吞掉即可。 */
+    private static func terminateQuietly(subProcess: SubProcess): Unit {
+        try {
+            subProcess.terminate(force: true)
+        } catch (ex: Exception) {
+            LogUtils.info("[CliTool] terminate skipped: ${ex.message}")
+        }
     }
 
     protected static func executeInherit(subProcess: SubProcess, timeout: Int64): ExecutionResult {
         let timeoutDuration = Duration.second * timeout
-        let exitCode = subProcess.wait(timeout: timeoutDuration)
+        var exitCode: Int64 = -1
+        try {
+            exitCode = subProcess.wait(timeout: timeoutDuration)
+        } catch (ex: Exception) {
+            LogUtils.warn("[CliTool] inherit wait timeout/failed (${ex.message}), terminating process")
+            CliTool.terminateQuietly(subProcess)
+            return ExecutionResult(-1, "", "[CliTool] command timed out after ${timeout}s, process terminated")
+        }
         return ExecutionResult(exitCode, "", "")
     }
 

@@ -1617,3 +1617,265 @@ LrtPluginClient   : plan / execute / intervene / verify / evolve
 - **端到端需真机验收**：① 长程任务完成 → 前端是否真的弹出评审卡片；② 点「确认交付/要求改进/放弃」是否命中 `deliver`/`review` 出口并改 `status`；③ sessionId 对齐——`review_required` 经 `LrtEventBridge.dispatch` 用任务 `session_id` 投递 SSE，浏览器订阅的是 `webmcp-default`，需确认聊天创建的任务其 `session_id` 同为 `webmcp-default`（与 goal_achieved 等既有 lrt_event 走同一通道，若那些能到前端则本事件也能）。
 - §3.3 质量闸门（`code-gen-verifier` 的 `verify.py` + `extend_capability.py` 命令修正）已于本轮之前完成（verify 违规拦截/真实不误杀双通过），附录阻断项 #3 可解除。
 
+
+---
+
+## 2026-11-28 修复：状态机 100% 卡在 status=0（宿主→插件 RPC 全超时）
+
+**问题文档**：`problem-analysis-20261128-lrt-state-stuck.md`（同目录）
+
+**根因**：宿主→L3 插件的 `LrtPluginClient.plan/execute` 历史累计 0 次成功，全部 60s `Request timeout`；插件业务其实完成并写回 `payload.plan`，但 JSON-RPC 响应未回传。而 status 0→1 与终态事件的**唯一**写入者正是插件 `runTask`，它只能由 `lrt-execute` 触发 → 从未被调度 → status 永久 0、进度卡永久运行中。
+
+**本轮改动**（仓颉，待人工 `cjpm build`）：
+- `src/app/services/lrt/long_task_api_service.cj`：提交处的 `LrtPluginClient.plan()` 由同步改 `spawn` 异步，消除 60s 阻塞；入参全部 let 快照，避免闭包捕获可变变量。
+- `src/app/services/lrt/lrt_host_executor.cj`：
+  - 新增 `markRunning()`：回合开始前只做 status 0→1（"已开跑"语义），终态 2/3/4/5 一律不碰；类头职责注释同步订正。
+  - 新增 `handoffToReviewOnRpcFailure()`：execute 超时/空结果时写 `payload.awaiting_review=1` 并 `pushReviewRequired()`，带终态守卫；**不置 status=2**。
+  - 订正旧注释中"execute 不会阻塞 60s"的错误假设。
+
+**验收判据**：见问题文档 §5。重点：status 0→1、日志出现"宿主兜底…已交棒人工评审"、SSE 收到 `review_required`、前端卡片转待评审、status 不等于 2。
+
+---
+
+## 2026-11-28 修复（二）：长程任务进度卡不显示（宿主侧零事件）
+
+**问题文档**：`problem-analysis-20261128-lrt-progress-card-invisible.md`（同目录）
+
+**根因**：前端订阅本就健康（SSE sessionId `27a7ca4a…` 与聊天、任务 payload 三处一致）。但宿主侧唯一实际发出 `lrt_event` 的路径是 `pushHtmlArtifactsToChat`，它以「回合产物含 .html 文件」为前提。11-27 任务产出 46KB HTML 报告故卡片显示；11-28 任务产物是数据库写入、无 HTML 文件 ⇒ 零事件 ⇒ 卡片永不渲染。插件侧 10 类事件走反向 invoke，因 RPC 100% 超时同样到不了前端。与状态机卡死同源。
+
+**本轮改动**（仓颉，待人工 `cjpm build`）：
+- `src/app/services/lrt/long_task_api_service.cj`：import 加 `LrtEventBridge`；建任务成功后新增 2c 段，立即 `pushProgressUpdate(..., "长程任务已提交，宿主执行器接管", None, goal, traceId)`，观测面异常吞掉不阻断提交。
+- `src/app/services/lrt/lrt_host_executor.cj`：新增 `pushRoundProgress()`（从 payload 读 session_id/trace_id，空 sid 跳过 SSE，异常只记日志）；在 `runRoundThenDispatch` 的回合结束后调用，推 `progress_update` 更新当前步骤与摘要。`Int64(outcome.artifacts.size)` 显式转换（size 是 Int32，全仓既有写法）。
+
+**静态自查**：API 签名反查（`pushProgressUpdate` 9 参、`None` 传 `?Int64` 有 relay 先例）、新增两段括号配平 0/0、无 var 闭包捕获。
+
+**验收判据**：见问题文档 §5。重点：非 HTML 产物型任务提交后数秒卡片出现、日志/Network 收到 `progress_update`、回合后当前步骤更新、最终转「待评审」（与状态机修复合并验证）。
+
+---
+
+## 2026-11-28 实测复核：两项修复生效（实例 20261128-103104，10:31~10:52）
+
+用户人工重编 runtime 并重跑，确认左下角进度卡正确显示。AI 只读复核日志 + 查库：
+
+- ✅ **状态机修复生效**：`10:41:06 [LrtHostExecutor] 宿主推进状态: taskId=7ffebb96…, 0 -> 1`，历史首次打破永久卡 0；查库 status=1，未误置 2。
+- ✅ **进度卡修复生效**：写库型任务（无 HTML 产物）提交后卡片正确显示，用户人工确认；SSE 连接 sessionId 与任务 payload 同键。
+- ✅ **附带改善**：`10:41:19 插件规划完成`（不再是 60s Request timeout），plan 异步化生效。
+- ✅ **审计四元组未回归**：测试窗内写审计 1 行、instance 列非空。
+- ❌ **任务目标本身未完成**：首回合 agent（425501ce…）10:41:13 执行完 cli_execute/file_search 后再无活动——无 `<answer>`、产物目录空、agent_loop_metrics 零写入、status 停 1。无 ERROR/Exception，判定为**首回合 ReAct 执行中途停滞**（agent 侧），非两项修复的回归。单独立项，下一步查工具结果回填/步数预算。
+- ⚠️ 终态交棒兜底（handoffToReviewOnRpcFailure）本轮未触发（RPC 未超时且回合未到验核），仍属已落盘未实证。
+- 详见 test-report.md §36。
+
+---
+
+## 2026-11-28 修复（三）：LRT 首回合卡死 —— file_search 扫 614MB 目录（L1 止血）
+
+**问题文档**：`problem-analysis-20261128-lrt-first-round-stuck.md`
+**用户决策**：只做 L1 局部止血；L2（invokeTool 超时）、L3（asyncChat+心跳）另立专项。
+
+**根因**：结果回填/步数预算两条线代码均正确。真凶是 agent 第 1 步发 `file_search{path:sql, recursive:true, filePattern:*.sql}`，`searchInFile` 对每个文件全文读入 + toAsciiLower + split×2，而 sql/ 有 614MB/51 文件含 6 个百 MB 级备份；同步 invokeTool 无超时 ⇒ 永久阻塞 runOnce ⇒ 首回合卡 status=1。历史 08:14 轮同位置必现。
+
+**本轮改动**（仓颉，待人工 `cjpm build`）：
+- `src/tool/file_tools.cj` FileSearchTool：
+  - 新增 `MAX_SEARCH_FILE_BYTES = 8MB` 常量（含背景注释）。
+  - `searchInFile` 开头加大小守卫：`FileInfo(filePath).size > 上限` 直接跳过（不 readFile/小写化/split），用 `ArrayList<Int64>` 引用计数累加。
+  - `searchInDirectory`/`searchInFile` 签名加位置参数 `skippedLarge`（4 个调用点全更新）。
+  - `executeSearch` 结果新增 `skippedLargeFiles` 字段 + INFO 日志汇总跳过数。
+
+**静态自查**：CangjieSkills 权威确认 `ArrayList.size` 是属性（`: Int64`），本文件写法正确；括号配平 FileSearchTool 段 0/0；4 调用点全带新参数；无命名/位置参数混用；未跑编译（红线）。
+
+**验收判据**：重编后同 prompt 跑 /lrt，file_search 秒级返回且日志有 `skipped N oversized file(s)`；agent 进入第 2 次 Run Step、首回合产出 answer、`宿主回合结束`、status 推进；回归小文件搜索结果不变。
+
+---
+
+## 2026-11-28 修复（四）：cli_execute / psql 交互态阻塞首回合（L0 + L2）
+
+**问题文档**：`problem-analysis-20261128-cli-execute-blocked.md`
+**用户决策**：先记录 bug → 评估 L2 覆盖性 → L2 无法覆盖根因，故先定工具命令阻塞方案（L0）并实施，再实施 L2。
+
+**L2 覆盖性结论**：L2（invokeTool spawn+Future 超时降级）只能兜住「agent 不卡死」症状，不能覆盖 ①卡死的 psql/cmd.exe 子进程 ②泄漏的读管道线程 ③stdin 交互态根因 ④参数引号诱因。故本轮先做 L0。
+
+**L0 改动（cli_tool.cj / os.cj）**：
+- `os.cj` newProcess 加命名参数 `stdInRedirect!: ProcessRedirect = ProcessRedirect.Pipe`（默认不变，其他调用方零影响）。
+- `CliTool.execute()` 传 `stdInRedirect: ProcessRedirect.Discard`，子进程 stdin 立即 EOF，交互命令不再无限等 stdin。
+- `executeWithCapture`/`executeInherit`：`wait(timeout:)` 捕 TimeoutException → `terminate(force:true)`；`Future.get(duration)` 带超时 + 超时 cancel 读线程；超时返回 exitCode=-1 + stderr 追加 timeout 标记。
+- `wrapForWindowsShell()` 引号转义本轮未做（列为后续优化）：本次 psql SQL 用单引号、外层引号配对，挂住根因是 stdin 无 EOF + 无超时回收，改动 1/2 已兜住；改 Windows cmd.exe 引号规则风险高于收益。
+
+**L2 改动（agent_task.cj）**：`doInvokeTool` 把 `tool.invoke` 包进 spawn+Future + `TOOL_INVOKE_TIMEOUT`（默认 120s）超时降级返回 `isError=true`；`AgentAsTool` 分支保持原路径。进闭包前固化 `let` 避免捕获 mutable var。
+
+**静态自查项**：同族 grep 所有 `Future.get()`/`wait(timeout:)` 无超时残留；注释配平。
+
+**编译期修正（2026-11-28 用户实测 `cjpm build` 后补记）**：
+- `cli_tool.cj:439` 三元 `?:` 改成 `if/else`（仓颉无三元运算符）；
+- `cli_tool.cj:425/431` 与 `agent_task.cj:381` 的 `Future.get(timeout: duration)` 改成位置参数 `Future.get(duration)`（`Future.get` 的 timeout 无 `!`，非命名参数；`SubProcess.wait(timeout:)` 有 `!`，保持不变）。
+- 详见问题文档 §7；两处均为语法/API 形状修正，L0/L2 方案不变。
+- **验证结果**：两轮修正后 `cjpm build success`（仅原有 3 条无关警告 + LTO 提示）。
+
+**验收**：带复杂引号的 psql -c 命令返回结构化统计；`timeout=2` 长命令 2s 后返回 exit_code=-1 且进程被回收；人为卡死工具超时后 agent 出现第 7 次 Run Step + 宿主回合结束 + 进度卡脱离 0%。
+
+---
+
+## 2026-11-29 复核：L2 完成度与 L3 必要性（AI 侧只读复核，未改代码）
+
+**复核结论**：L0 / L1 / L2 代码层均已落地且编译通过；**L2 的运行时降级路径至今零触发**（全量日志无 `L2 invoke timeout`），其验收判据仍未实证。
+
+**L2 覆盖性再评估（补充两条此前未记录的问题）**：
+- `Future.cancel()` 在仓颉是**协作式请求**，不杀线程。`agent_task.cj:383` 的 cancel 对未做 `hasPendingCancellation` 检查的工具实现无效 —— 工具线程继续跑到自己结束（cli_execute 由 L0 内部超时自杀兜住；第三方/MCP 工具无内置超时者仍泄漏）。这是 §3 表格「泄漏读管道线程 ❌ 不能」的实际语义。
+- **L2 的 120s 总闸与 CliTool 自身 timeout 冲突**：CliTool 默认 300s 且模型可传更大值（`cli_tool.cj:89`），模型传 `timeout=300` 的合法长命令会被 L2 在 120s 提前砍掉。建议改为取「工具自身 timeout」与「全局上限」的较大者，或按 normal/chat/lrt 三档拆分 `TOOL_INVOKE_TIMEOUT`（与 `Config.normalReactSteps`/`chatReactSteps`/`longRunningTaskSteps` 同构）。
+
+**L3 结论：必要，但重定义范围（不做 asyncChat 改造）**：
+- ✅ **保留 L3-a**：宿主回合级超时闸 + 回合内进度心跳。`lrt_host_executor.cj:352` 的 `agent.chat(...)` 同步直调、无回合级超时；回合执行期间 `pushProgressUpdate` 一次不调（实测 12:56 那次回合 19 次 Run Step、零进度事件），前端只见「0% 且无动静」。L0/L1/L2 修「卡死」，修不了「静默」。
+- ❌ **放弃 L3-b asyncChat 改造**：回合已在后台线程执行（`long_task_api_service.cj:278` `spawn { => runRoundThenDispatch(...) }`），不占接口线程；心跳与 agent 是否流式无关，独立定时器线程即可实现，改 `ReactExecutor.asyncRun` 事件时序风险高于收益。
+
+**独立缺陷（与 L2/L3 正交，需单独修）**：宿主 `pushRoundProgress` 传 `0/0` → `computePercent(0,0)` 在 `total<=0` 返回 `0.0` → 前端 `derivePercent` 优先命中后端塞的 `0.0` ⇒ 进度条恒为 0%。
+
+详见 `problem-analysis-20261128-cli-execute-blocked.md` §9 与 `problem-analysis-20261128-lrt-first-round-stuck.md` §8。
+
+---
+
+## 2026-11-29 修复（五）：L3-a 宿主回合超时闸 + 回合内进度心跳 + 进度百分比修正 + L2 阈值分档
+
+**用户决策**：采纳 §「L2 覆盖性再评估」的两条建议（取「工具自身 timeout」与全局上限的较大者；按 normal/chat/lrt 三档拆 `TOOL_INVOKE_TIMEOUT`），并按 **L3-a → 进度百分比修正 → L2 阈值分档** 的顺序实施。
+
+**问题文档**：`problem-analysis-20261128-lrt-first-round-stuck.md` §9（新增）、`problem-analysis-20261128-cli-execute-blocked.md` §10（新增）。
+
+### T5-1 L3-a 宿主回合级超时闸（`lrt_host_executor.cj`）
+
+- `agent.chat(...)` 由同步直调改为 `spawn { => ... }` + `Future<AgentResponse>`；入参快照 `convoSnapshot`/`agentRef` 先 `let` 固化再进闭包（闭包不能逃逸局部 var）。
+- `roundFuture.get(Duration.second * roundTimeoutSeconds())` + `catch (ex: TimeoutException)` ⇒ 超时置 `roundTimeout = true` 并 WARN。
+- 超时后 `setAwaitingReview(...)` 交棒人工评审并 `return out`，状态机不再卡死。
+- `roundTimeoutSeconds()`：env `LRT_ROUND_TIMEOUT_SEC`，默认 **1500s**。
+- **硬约束**：回合超时必须 < 回合锁陈旧阈值 `MAX_ROUND_MS`（1800s），否则锁先被判陈旧并被接管 ⇒ 并发回合。调大此值时不可超过 1800。
+
+### T5-2 回合内进度心跳（`lrt_host_executor.cj`）
+
+- `startRoundHeartbeat(...)` 起独立 `spawn` 定时线程，周期推 `pushProgressUpdate`；返回 `AtomicBool` 停止句柄，回合结束 `store(true)` 收口。
+- `heartbeatIntervalSeconds()`：env `LRT_ROUND_HEARTBEAT_SEC`，默认 **15s**，下限 5s。
+- `session_id` 为空（纯 cron）时直接返回已置位句柄，不起线程。
+- 闭包内**不写 `break`**（仓颉约束），改用嵌套 `if (!stop.load())` 收口；写法与 `WebMCPProtocol` 的 progress 定时器同款。
+
+### T5-3 进度百分比修正（跨端）
+
+- `maxHostRounds()` 由 `private` 改 `public`，兼作进度分母。
+- `pushRoundProgress` 由 `0, 0` 改为 `round, maxHostRounds()`；提交事件由 `0, 0` 改为 `0, maxHostRounds()`。
+- `lrt_event_bridge.cj`：`totalSteps > 0` 才给 `progressPercent`，否则 `JsonNull()`——**不再塞 0.0**（0% 是业务断言、null 是信息缺失，前端必须走不同分支）。
+- 前端：`useLrtEvent.ts` 的 `progressPercent?: number | null`；`LrtProgressCard.vue` 的 `derivePercent` 对「后端 0 且无基线」视为无进度信息，不再当权威值采信。
+
+**口径统一（顺带修掉的既有不一致）**：`computePercent` 改为返回 `Option<Float64>`，把「无基线 ⇒ 无百分比」下沉成**类型层面的约束**；`pushProgressUpdate` 与 `pushStepComplete` 两条事件通道统一处理（`pushStepComplete` 是原来漏掉的那条）。REST 侧 `long_task_api_service.cj:1125` 的 `getProgress` **早就**是 `total<=0 → JsonNull()`（注释原文「不编造分母」）——本轮是让事件桥与 REST 出口**对齐**，不是引入新约定。
+
+### T5-4 L2 阈值分档 + 与工具自身 timeout 取大
+
+- `config.cj`：新增 `toolInvokeTimeout` / `toolInvokeTimeoutChat` / `toolInvokeTimeoutLrt` / `toolInvokeTimeoutMax` / `toolInvokeTimeoutGrace` 五个配置 + `toolInvokeTimeoutFor(tier)` 分档函数（与 `normalReactSteps`/`chatReactSteps`/`longRunningTaskSteps` 同构）。
+- `agent_request.cj`：新增 `toolInvokeTier: Option<String>` 声明位 + `clone()` 透传。
+- `agent_task.cj`：`effectiveToolTimeout` = `max(档位上限, 工具自身 timeout + grace)`，再受 `toolInvokeTimeoutMax`（默认 1800s）硬上限约束。
+- 工具自身 timeout 两个来源：`tool.extra["timeoutSeconds"]` 优先、入参 `timeout` 次之；**单位按工具自己的参数描述判定**（`description` 含 "millisecond" 即毫秒），不用工具名白名单。
+- 档位识别：`lrtTaskId` 存在 ⇒ `lrt`；否则读 `request.toolInvokeTier`（`chat`/`normal`）。
+- 聊天入口（`WebMCPProtocol.cj` 流式 `:1673`、非流式 `:1995`）显式声明 `toolInvokeTier: Some("chat")`；LRT 入口声明 `Some("lrt")`。
+
+**为什么取「较大者」而不是「较小者」**：L2 的职责是兜「工具永远不返回」的死锁，不是抢工具自己的截止权。取小者会把合法的长命令（模型传 `timeout=300`）在 120s 砍掉——这正是复核发现 B 的问题。且 `Future.cancel()` 是协作式请求、不杀线程，L2 本来就无法真正中断工具，只能「不等它」。所以正确口径是：**工具自己愿意跑多久就让它跑多久，但不许无限跑**。
+
+**单位陷阱**（务必注意）：同一个 `"timeout"` 键，`cli_execute`/`python_execute` 是**秒**（默认 300），`http_tool` 是**毫秒**（默认 30000）。毫秒当秒会把 L2 上限放大 1000 倍，反而失去兜底。因此按工具自己的参数描述判定单位，而不是靠工具名白名单（白名单会随新工具漏判）。
+
+### 静态自查项（本轮）
+
+- 不跑 `cjpm build`（红线），由用户在本地独立编译并回传日志；
+- 仓颉语法核对：无三元运算符（用 `if/else`）；`Future.get` 的 timeout 是**位置参数**（`SubProcess.wait(timeout:)` 才是命名参数）；`match` 臂只能是单表达式（不能写多语句块）；闭包内不写 `break`；`this` 在 `ReadableStream`/闭包内的绑定陷阱（心跳里用局部 `let` 不碰 `this`）；
+- `Int64.tryParse` 显式 `import std.convert.*`（`config.cj` 有同款先例）；
+- 文档与代码一致性：新增函数名、默认值、env 键名三处同步核对。
+
+### 前端类型检查实测（2026-11-29）
+
+`vue-tsc --noEmit` 全量跑完，**退出码 2**（项目有存量错误），**本轮改动的两个文件零错误**：
+
+| 文件 | 结果 |
+|---|---|
+| `apps/web-admin/src/components/LrtProgressCard.vue` | ✅ 零错误 |
+| `apps/web-admin/src/composables/useLrtEvent.ts` | ✅ 零错误 |
+
+**存量错误基线（与本轮改动无关）**：共 6168 条，按目录分布 `views/database` 4173（crudgen 生成的表单页）、`lib/genui` 598、`lib/tiny` 340、`lib/webmcp` 253，其余零散。错误码 top：TS2339 2601、TS2304 1680、TS2695 743、TS2307 635。典型成因：模板里用 `$t` 但全局属性类型未声明（`views/board/home/components/*`、`views/userManager/useradd`）、vendored `lib/tiny-robot` 缺 vitest 类型、`@opentiny/next-sdk` 指向不存在的模块。
+
+⇒ **「全量 vue-tsc 零错误」从来不是本项目的门禁**（既有 6168 条），门禁标准应是「本轮改动文件零错误 + 错误数不增加」。
+
+**踩坑记录**：第一次跑用了 `... --noEmit 2>&1 | tail -n 40`，**退出码是 tail 的 0**（把失败掩盖成成功），且 `tail -n 40` 只留末尾 40 行、前面的错误全丢。正确写法：重定向落盘 `> log 2>&1` 后单独取 `$?`、再按文件 grep 归类。全量耗时约 13~30 分钟（进程占 1.2GB 内存是正常的 program 构建，不是死锁）。
+
+### 验收判据（待人工验证）
+
+1. **编译**：`cjpm build success`，无新增错误；
+2. **L2 分档生效**：模型传 `timeout=300` 的 `cli_execute` 不被 120s 砍（应跑满 300s 或自行结束）；`http_tool` 仍受档位上限兜底（毫秒不被当秒）；
+3. **L3-a 超时交棒**：把 `LRT_ROUND_TIMEOUT_SEC` 调到小值（如 30）压测，应出现「宿主回合超时…转人工评审」，任务状态落人工评审而非卡死；
+4. **心跳**：跑一次 `/lrt`，日志/SSE 侧应每约 15s 出现一条 `progress_update`；
+5. **进度百分比**：进度卡脱离 0%，显示「第 N / M 回合」的真实进度；
+6. **回归**：普通聊天（非 LRT 档）正常；纯 cron 任务（无 `session_id`）不产生无主心跳事件。
+
+### 文档回填
+
+- `problem-analysis-20261128-lrt-first-round-stuck.md` §9（L3-a + 进度百分比修正实施记录）
+- `problem-analysis-20261128-cli-execute-blocked.md` §10（L2 分档 + 取大实施记录，含单位陷阱表）
+- `.workbuddy/memory/2026-11-29.md` 当日工作日志
+
+---
+
+## 2026-11-29 修复（六）：host.db 检查点查询放大导致宿主 OOM
+
+> 起因：用户反馈 runtime 控制台出现 `Out of memory` / `OutOfMemoryError`，日志落在
+> `apps/agentskills-runtime/logs/cmd_log.txt`。根因分析见
+> `problem-analysis-20261129-checkpoint-query-oom.md`（§3 三层根因 / §4 与 2026-10-02 已知事故的区分）。
+
+### T6-1 P0-1 宿主 `host.db` 日志摘要化（`src/plugin/cordis_host_services.cj`）
+
+**问题**：handler 对请求参数与查询结果直接 `stringify()` 全量入日志。
+检查点查询带回 25 行 / 24.7 MB 正文 ⇒ `stringify()` 生成整串 JSON 文本 ⇒ 瞬时峰值数百 MB ⇒ OOM。
+
+**改法**：新增 11 个私有辅助（`summarizeDbParams` / `summarizeDbResult` / `summarizeJsonValue` /
+`summarizeJsonMap` / `summarizeSchemaParams` / `summarizeSchemaResult` / `summarizeSchemaMap` /
+`stringField` / `arrayFieldSize` / `mapFieldSize` / `truncateForLog`），
+两处 handler 改打摘要。**返回给插件的结果不变**，只改日志。
+
+附带：请求参数摘要**不落 userId**。
+
+### T6-2 P0-2 插件 `loadLatest` 过滤下推 + 只取 1 行（`skills/long-running-task/src/lrt_checkpoint_store.cj`）
+
+**改法**：`agent_id = '…' AND deleted_at IS NULL AND metadata::jsonb->>'taskId' = '…'` + `LIMIT 1`，
+`taskId`/`agentId` 先过 `LrtPersistService.isSafeKey` 白名单（fail-closed）。
+不再需要插件侧逐行 `parse metadata` 挑 taskId。
+
+**收益**：查询体量 25 行 / 24.7 MB → 1 行 / ~1 MB。
+
+### T6-3 P0-3 插件 `countCheckpoints` 改 SQL 侧 COUNT（`lrt_persist_service.cj` + `lrt_intervention_service.cj`）
+
+**问题**：复核 T6-2 时发现的同族隐患——`countCheckpoints` 为「数个数」拉 500 行全量正文
+（单行最大 4.15 MB ⇒ 理论峰值 GB 级），且在 `intervene` 路径上，与首回合卡死同属一条链。
+
+**改法**：新增 `LrtPersistService.countWhere(...)`，走宿主 `host.db` 的 `count` 操作（SQL 侧 `COUNT(*)`）。
+
+**顺带修正口径分裂**：原读 `metadata.task_id`（下划线），而写入方落的是 `metadata.taskId`（驼峰）
+⇒ 恒读不到 ⇒ 实际数的是「该 agent 的全部检查点」。现统一按 `taskId` 过滤，
+并保留「metadata 里没有 taskId 的行也计入」的原语义。随之删除失效的 `extractNestedStringFromJson`。
+
+### 静态自查项（本轮）
+
+- `summarizeJsonValue` 的 6 个 match 臂**穷尽** `jsonvalue.JsonValue` 的全部 case
+  （`Null | Boolean | Number | String | Array | Map`），无遗漏；
+- 所有 match 臂**只放单表达式**（`return …` 或一个值），不写 `{ … }` 多语句块（会被解析成 lambda）；
+- 可选值一律用 `match` **表达式**取值再判空，未混用 `None<T>()` 带括号写法；
+- `String` 截断走 `toRuneArray()` + `Array<Rune>(n, repeat: r'\0')` + `String(slice)`
+  （同 `char_delta_splitter.cj` 既有写法），**不按字节切**，避免中文被切乱码；
+- `JsonValue.Number` 载荷是 `Float64`，转整型用 `Int64(n)`（同 `extractInt` 既有写法）；
+- 宿主 `jsonvalue.JsonValue` 与 `stdx.encoding.json.JsonValue` **未混用**（本文件全程 `jsonvalue` 版）；
+- 插件侧新增的 `isSafeKey` 与宿主 `CheckpointManager.isSafePartitionKey` 同口径
+  （字母/数字/`-`/`_`/`.`/`:`，fail-closed）；
+- 插件日志只用 `eprintln`（stdout 是 stdio RPC 协议通道）。
+
+### 验收判据（待人工验证）
+
+1. **编译**：宿主 `cjpm build` + long-running-task 插件 `cjpm build` 均通过（AI 不跑编译）；
+2. **不再 OOM**：重跑同一 `/lrt` 任务，控制台无 `Out of memory` / `OutOfMemoryError`；
+3. **查询体量**：宿主日志中 `agent_contexts` 查询的 `rows.size` 应为 **1**（原 25）；
+4. **日志体量**：`host.db result=` 行应变为 `rows=N` 之类摘要，**不再出现** MB 级长行；
+5. **无 500 行拉取**：`countCheckpoints` 路径不再出现 `LIMIT 500` 的 `agent_contexts` 查询；
+6. **功能不回归**：LRT 首回合仍闭环（`宿主回合结束: round=1, ok=true, artifacts=N`）。
+
+### 文档回填
+
+- `problem-analysis-20261129-checkpoint-query-oom.md` §6（补 P0-3）/ §9（实施记录）
+- `.workbuddy/memory/2026-11-29.md` 当日工作日志
+

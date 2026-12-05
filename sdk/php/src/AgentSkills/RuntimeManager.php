@@ -10,7 +10,7 @@ use Symfony\Component\Process\Process;
 class RuntimeManager
 {
     private const DEFAULT_BASE_URL = 'http://127.0.0.1:8080/api/v1/uctoo';
-    private const RUNTIME_VERSION = '0.0.30';
+    private const RUNTIME_VERSION = '0.0.32';
     private const GITHUB_REPO = 'UCTooCom/agentskills-runtime';
     private const ATOMGIT_REPO = 'uctoo/agentskills-runtime';
 
@@ -185,12 +185,12 @@ class RuntimeManager
                     $this->filesystem->copy($envExampleFile, $envFile);
                     echo "Created .env file from .env.example\n";
                 } elseif (!$this->filesystem->exists($envFile)) {
-                    $defaultEnvContent = "# AgentSkills Runtime Configuration\n# This file was auto-generated. Edit as needed.\n\n# Skill Installation Path\nSKILL_INSTALL_PATH=./skills\n";
+                    $defaultEnvContent = "# AgentSkills-runtime Configuration\n# This file was auto-generated. Edit as needed.\n\n# Skill Installation Path\nSKILL_INSTALL_PATH=./skills\n";
                     file_put_contents($envFile, $defaultEnvContent);
                     echo "Created default .env file\n";
                 }
 
-                echo sprintf("AgentSkills Runtime v%s downloaded successfully from %s!\n", $version, $mirror['name']);
+                echo sprintf("AgentSkills-runtime v%s downloaded successfully from %s!\n", $version, $mirror['name']);
                 return true;
             } catch (\Exception $e) {
                 echo sprintf("Mirror %s failed, trying next...\n", $mirror['name']);

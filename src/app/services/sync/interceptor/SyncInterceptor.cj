@@ -3,7 +3,7 @@ package magic.app.services.sync.interceptor
 import f_aspect.*
 import f_aspect.macros.*
 import f_bean.{BeanFactory, BeanMeta}
-import magic.app.models.uctoo.{AgentsPO, AgentSkillsPO}
+import magic.app.models.uctoo.{AgentsPO, AgentSkillsPO, ConfigPO}
 import magic.app.services.sync.SyncManager
 import magic.app.services.sync.context.SyncContext
 import magic.app.services.sync.model.TriggerSource
@@ -26,11 +26,16 @@ public class SyncInterceptor <: Aspect {
             let className = funcInfo.typeInfo.name
             let entityType = determineEntityType(className)
             if (entityType.isEmpty()) {
+                if (className.contains("Config")) {
+                    LogUtils.error("SyncInterceptor", "Config DAO write not recognized: ${className}")
+                }
                 return result
             }
             // insert* 返回 UUID 字符串（可直接提取）；update* 返回 Int64（影响行数），
             // 需从方法入参 funcInfo.args[0]（即被更新的 PO 实体）读取其 id 字段。
-            let entityId = extractEntityId(result)
+            // config 例外：幂等键是 env_key，insert 返回的 UUID 不能当 source_path，
+            // 否则同一键每次插入都换 ID（D4/K10）。
+            let entityId = if (entityType == "config") { "" } else { extractEntityId(result) }
             if (entityId.isEmpty()) {
                 let idFromArgs = extractIdFromArgs(funcInfo.args)
                 if (idFromArgs.isEmpty()) {
@@ -61,6 +66,9 @@ public class SyncInterceptor <: Aspect {
     }
 
     private func determineEntityType(className: String): String {
+        if (className.contains("ConfigDAO")) {
+            return "config"
+        }
         if (className.contains("AgentsDAO")) {
             return "agent"
         }
@@ -91,6 +99,10 @@ public class SyncInterceptor <: Aspect {
         }
         match (entity as AgentSkillsPO) {
             case Some(po) => return po.id
+            case None => ()
+        }
+        match (entity as ConfigPO) {
+            case Some(po) => return po.envKey.getOrDefault({ => "" })
             case None => ()
         }
         return ""

@@ -1,6 +1,6 @@
 # @opencangjie/skills
 
-AgentSkills Runtime 的 JavaScript/TypeScript SDK - 安装、管理和执行 AI 代理技能，内置运行时支持。
+AgentSkills-runtime 的 JavaScript/TypeScript SDK - 安装、管理和执行 AI 代理技能，内置运行时支持。
 
 ## 特性
 

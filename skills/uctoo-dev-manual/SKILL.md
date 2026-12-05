@@ -1,11 +1,34 @@
 ---
 name: uctoo-dev-manual
-description: 对当前运行的 agentskills-runtime（UCToo V4）框架进行二次开发时使用的开发手册技能。当用户要扩展系统功能、变更数据库表结构、开发插件、接入新大模型通道、排查开发或构建问题、编写或修改仓颉（Cangjie）代码、处理长程任务或技能提示词时参考。覆盖内置代码生成工具（crudgen/crudweb/plugingen/loaddbinfo/pluginuninstall）、V4 API 与数据库/模块/权限规范、插件三轨架构、长程任务系统、技能内置提示词机制。
+description: 对当前运行的 agentskills-runtime（UCToo V4）框架进行二次开发时使用的开发手册技能。当用户要扩展系统功能、变更数据库表结构、开发插件、接入新大模型通道、排查开发或构建问题、编写或修改仓颉（Cangjie）代码、处理长程任务或技能提示词时参考。覆盖内置代码生成工具（crudgen/crudweb/plugingen/loaddbinfo/pluginuninstall）、V4 API 与数据库/模块/权限规范、插件三轨架构、长程任务系统、技能内置提示词机制。含二次开发前置准备 SOP（monorepo 源码定位与 .env 代码生成路径校准），执行任何代码生成工具前必读。
 ---
 
 # UCToo 开发手册技能
 
 本技能是 agentskills-runtime 项目的开发手册，以渐进式加载方式组织文档，符合 agentskills 开放标准最佳实践。
+
+## 第 0 层：二次开发前置准备（执行代码生成前的强制门禁）
+
+`crudgen` / `crudweb` / `plugingen` 等确定性代码生成工具**会把文件写到特定目录**，落点由「进程工作目录 + `apps/agentskills-runtime/.env` 的路径配置」共同决定。路径没校准就动手，命令照样报「生成成功」，但产物会落到旧仓库、仓库根或临时目录，编译不到、菜单也看不到。
+
+**任何二次开发任务，第一步必须完成前置准备 SOP**：
+
+1. 检测客户是否已 clone 集成 monorepo `https://atomgit.com/UCToo/UCToo`，以**目录结构**为主判据（内部私有仓 / fork / 离线拷贝同构即有效）；
+2. **找不到或候选不唯一时，停下询问客户提供源码根目录绝对路径**，禁止猜路径、禁止用默认值顶替；
+3. 按源码根校准 `.env` 的 `AGENTSKILLS_RUNTIME_HOME` / `CODE_GEN_BASE_PATH` / `WEB_CRUD_OUTPUT_DIR` / `SKILL_INSTALL_PATH` 四项；
+4. 把工作目录切到 `apps/agentskills-runtime`（宿主只从 `./.env` / `../.env` 加载配置）；
+5. 单表试跑并核对产物落点，通过后才批量生成。
+
+| 前置门禁 | 用途 | 详细文档 |
+|---|---|---|
+| **二次开发前置准备 SOP** | **执行任何代码生成前的必读门禁**：monorepo 源码定位（含「不确定就问客户」）、`.env` 四项路径校准、cwd 门禁、单表 dry-check、常见错误对照、交付检查清单 | [前置准备 SOP](./specs/preflight-workspace-setup.md) |
+| **代码生成器重生成覆盖策略** | **重跑 crudgen / crudweb 前必读**：crudgen 五层 = 增量（`//#endregion` 之后的自定义区保留）；crudweb = **整文件覆盖**（模板里的 `Human-Code Preservation` 标记是摆设，生成器不做区域合并）+ 重生成前后操作红线 | [重生成覆盖策略](./specs/codegen-regeneration-overwrite-policy.md) |
+
+> ⚠️ **两者保护语义不同、名字却相似，极易误判**：crudgen 缺 `//#endregion AutoCreateCode` 标记时会**静默整文件覆盖**
+> （日志还打印「已创建新文件」）；crudweb 则**永远**整文件覆盖。凡在生成产物里做过二次开发，
+> 重生成前必须先确认保护机制是否真实存在。
+
+> 工程依据：[UctooMonorepoWorkspace 需求规格](../../specs/UctooMonorepoWorkspace/spec.md) ｜ [设计文档](../../specs/UctooMonorepoWorkspace/design.md) ｜ [任务清单](../../specs/UctooMonorepoWorkspace/tasks.md)
 
 ## 渐进式加载结构
 
@@ -39,6 +62,7 @@ description: 对当前运行的 agentskills-runtime（UCToo V4）框架进行二
 | 行级权限系统 | creator 字段行级权限、buildRowLevelCondition、admin 通配符 | [行级权限系统](../../docs/uctoo-v4/row-level-permission-system.md) |
 | **接入新大模型通道 SOP** | 新增 model provider 必改的 2 个 `.cj` + `.env`（含「漏改 ModelController 导致后台看不到」、出站 IPv6 坑、cron 6 段铁律） | [接入新大模型通道](./specs/model-provider-integration.md) |
 | **Web 聊天入口与二次开发注意事项** | web 端两个聊天入口（`App.vue` 全局浮动助手 / `/chat` 路由页）、通道选择器接线面（`llm-configs` 复数驱动 `ModelSwitch`）、localStorage 记忆键 `uctoo_llm_channel_last`、只读目录 `GET /llm_channel/catalog`；**改聊天相关代码前先定位正确文件，避免接错入口**（T037 漏接全局抽屉的教训） | [Web 聊天入口与二次开发注意事项](./specs/web-chat-entry-points.md) |
+| **发版版本信息修改索引** | **发版必读**：版本号唯一真相源 `cjpm.toml`，12 处人工改 + 出包脚本自动覆盖 + 历史记录禁改三分类；`check-versions.mjs` 的 **SDK 硬编码盲区**（v0.0.32 漏改 5 处的教训）、发版 SOP、校验覆盖速查 | [发版版本信息修改索引](./specs/release-version-bump.md) |
 
 ### 第三层：插件系统开发指南
 
@@ -46,18 +70,22 @@ description: 对当前运行的 agentskills-runtime（UCToo V4）框架进行二
 |------|------|-------------|
 | **一切皆技能的插件机制**（v0.0.27+） | 三轨架构（内嵌轨/L2 动态库轨/L3 进程隔离轨）、去中心化自动发现（PluginDiscoveryService + plugin.yaml 自完备）、cordis-cj L3 集成、六大限制条件、新增插件实操 | [一切皆技能的插件机制](./specs/plugin-system-design.md) |
 | 插件系统完整需求规格 | REQ-PS-001~016 需求项、演进路标、验收标准（含「一切皆技能」去中心化 REQ-PS-016、L3 进程隔离轨 REQ-PS-015） | [插件系统需求规格](../../.codeartsdoer/specs/plugin-system/spec.md) |
-| 插件轻量化方案 | 三个可行优化方向（插件安装到宿主目录/插件 SDK 精简包/WASM 沙箱插件） | [插件轻量化方案](./specs/plugin-lightweight-plan.md) |
+| **插件轻量化方案（✅ 已落地）** | 打包期默认瘦身（规则 1.5 排除宿主依赖 DLL → tar.gz 从 676 MB 降到 484 MB / −26.6%）；uniqueDeps 声明优先 + [LW-AUTO] 自动兜底；package_release --strict-lw 严格校验；运行时 PATH 桥接 + SetDllDirectory | [插件轻量化方案（已实现）](./specs/plugin-lightweight-plan.md) ｜ 完整 SDD 工程 [plugin-lightweight/](../../specs/plugin-lightweight/) |
 | cordis-cj 可行性报告 | cordis-cj 完整调研、对标 deepseek-harness 的仓颉实现 | [cordis-cj 可行性报告](../../docs/ref/cangjie-plugin-system-feasibility.md) |
 
 ### 第四层：仓颉编程语言指南
 
 | 指南 | 用途 | 详细文档链接 |
 |------|------|-------------|
-| 仓颉语言指南 | 仓颉编程语言完整指南（语言基础、类型系统、标准库、工具链） | [仓颉语言指南](./lang/cangjie-language-guide.md) |
-| 仓颉完整文档 | 仓颉语言/标准库/扩展标准库/工具链的原始文档（zip，需先解压） | [仓颉完整文档](../../../../.codeartsdoer/skills/cangjie-full-docs.zip) |
-| 仓颉代码编写技能 | 仓颉代码编写四步工作流程（查阅Skills → 检索代码片段 → 编辑适配 → 写入文件） | [仓颉代码编写技能](../cangjie-coder/SKILL.md) |
+| **CangjieSkills 官方知识库** | **仓颉官方资料唯一入口**：语言特性 / std·stdx API / 工具链 / 应用示例，渐进披露结构，统一经 `<skill-root>/scripts/search_docs.py` 查询（不要绕过脚本直接读知识库文件） | [CangjieSkills 技能](../CangjieSkills/.agents/skills/cangjie-coding/SKILL.md) ｜ [项目说明](../CangjieSkills/README.md) |
+| 仓颉语言指南 | 本技能内的精简速查（语言基础、类型系统、关键约定），仅作快速索引；规范细节以 CangjieSkills 为准 | [仓颉语言指南](./lang/cangjie-language-guide.md) |
+| 仓颉代码编写技能 | 仓颉代码编写四步工作流程（查阅 CangjieSkills → 检索代码片段 → 编辑适配 → 写入文件） | [仓颉代码编写技能](../cangjie-coder/SKILL.md) |
+
+> 仓颉官方资料统一采用 **CangjieSkills** 技能（`skills/CangjieSkills/`）。已废弃的 `cangjie-full-docs.zip` 静态文档包不再引用；上表 `./lang/cangjie-language-guide.md` 是本技能内的**精简速查页**（仍有效），不是旧版独立技能，涉及规范细节一律回查 CangjieSkills。开发态指令见 `../CangjieSkills/SKILL`，检索脚本见 `../CangjieSkills/scripts/search_docs.py`。
 
 ## 内置开发工具总览
+
+> **调用下列工具前，先完成[第 0 层前置准备 SOP](./specs/preflight-workspace-setup.md)**：确认源码根、校准 `.env` 四个路径项、把 cwd 切到 `apps/agentskills-runtime`。工具本身不接收「项目根目录」参数，路径错了不会报错，只会静默把产物写错地方。
 
 agentskills-runtime 提供以下确定性代码生成工具，均位于 `src/app/tools/` 或 `src/plugin/tools/`：
 
@@ -128,7 +156,7 @@ agentskills-runtime 提供以下确定性代码生成工具，均位于 `src/app
 - `--db <数据库名>`：指定数据库名
 - `--table <表名>`：指定表名
 - `--all`：生成数据库中所有表的Web CRUD代码
-- `--output <输出目录>`：指定输出目录（默认 web/src/views/database/uctoo/）
+- `--output <输出目录>`：指定输出目录（不传时读 `.env` 的 `WEB_CRUD_OUTPUT_DIR`，未配置则回退 `./web-admin`）
 - `--help, -h`：显示帮助信息
 
 **详细文档**：[crudweb 使用手册](./tools/crudweb.md)
@@ -339,7 +367,7 @@ cjpm run --skip-build --name magic.plugin.tools.pluginuninstall --run-args "--na
 ### 仓颉代码编写工作流程
 
 仓颉代码编写遵循四步工作流程：
-1. **查阅 CangjieSkills 技能**：获取仓颉编程语言相关知识
+1. **查阅 [CangjieSkills 技能](../CangjieSkills/.agents/skills/cangjie-coding/SKILL.md)**：经 `scripts/search_docs.py` 获取仓颉语言规范、API 契约与最佳实践（仓颉官方资料统一以此为准）
 2. **检索代码片段**：从项目已有代码中检索基本符合需求的代码
 3. **编辑适配**：对检索到的代码进行二次编辑，使其完全符合项目需求
 4. **写入文件**：输出编辑后的代码到项目的指定位置
@@ -352,7 +380,7 @@ cjpm run --skip-build --name magic.plugin.tools.pluginuninstall --run-args "--na
 - **`Duration` 在 `std.core` 中**：不是 `std.time.Duration`
 - **`JsonValue.parse(s)` 是正确的解析方法**：不是 `JsonValue.fromStr(s)`
 
-**详细文档**：[仓颉语言指南](./lang/cangjie-language-guide.md)
+**详细文档**：[CangjieSkills 官方知识库](../CangjieSkills/.agents/skills/cangjie-coding/SKILL.md)（规范判据） ｜ [仓颉语言指南](./lang/cangjie-language-guide.md)（本技能内精简速查）
 
 ### 第五层：长程任务系统开发指南（v0.0.27+）
 
@@ -419,11 +447,13 @@ agentskills-runtime/
 
 ## 使用本技能的最佳实践
 
+0. **二次开发动手前先过前置门禁**：按[前置准备 SOP](./specs/preflight-workspace-setup.md) 确认 monorepo 源码根、校准 `.env` 路径项、切换 cwd；源码位置不明确时先问客户，不要猜
 1. **查找内置工具用法**：直接查看第一层"内置开发工具使用手册"表格中的链接
 2. **查找开发规范**：直接查看第二层"开发规范文档（V4 体系）"表格中的链接
 3. **查找插件系统开发指南**：直接查看第三层"插件系统开发指南"表格中的链接（重点看「一切皆技能的插件机制」）
 4. **查找仓颉编程语言指南**：直接查看第四层"仓颉编程语言指南"表格中的链接
 5. **查找长程任务系统**：直接查看第五层"长程任务系统开发指南"表格中的链接
 6. **查找技能内置提示词机制**：直接查看第六层"技能内置提示词机制"表格中的链接
+7. **发版改版本号**：直接看[发版版本信息修改索引](./specs/release-version-bump.md)，按 A/B/C 三分类逐处改，最后跑 `node scripts/check-versions.mjs`；**不要只信脚本全绿**——四语言 SDK 的 `RUNTIME_VERSION` 硬编码在校验盲区里
 
 每个链接都是独立文档，可以单独加载，符合 agentskills 开放标准最佳实践的渐进式加载方案。

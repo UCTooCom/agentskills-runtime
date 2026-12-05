@@ -1,38 +1,40 @@
-# AgentSkills Runtime ：AI驱动开发框架
+# AgentSkills-runtime ：AI驱动开发框架
 
-[![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-[![Version](https://img.shields.io/badge/version-0.0.30-blue.svg)](https://github.com/UCTooCom/agentskills-runtime)
-[![Cangjie](https://img.shields.io/badge/language-Cangjie-orange.svg)](https://cangjie-lang.cn/)
+![License](https://img.shields.io/badge/license-MIT-blue.svg)
+
+![Version](https://img.shields.io/badge/version-0.0.31-blue.svg)
+
+![Cangjie](https://img.shields.io/badge/language-Cangjie-orange.svg)
 
 ## 项目简介
 
-AgentSkills Runtime 是一个采用仓颉编程语言实现的AI驱动开发框架。它是对MCP、WebMCP、AgentSkills、智能体互联国家标准GB/Z 185-2026等开放标准的国产技术栈实现，提供了安全、高效的 AI 智能体运行环境。同时提供了多语言SDK适配各种技术栈。旨在为千行百业+AI提供更加坚实的开源基础设施。开源项目地址：https://atomgit.com/uctoo/agentskills-runtime 和 https://github.com/UCTooCom/agentskills-runtime 。配套的AIAgent Dashboard开源项目 https://atomgit.com/UCToo/web-admin  
+AgentSkills-runtime 是一个采用仓颉编程语言实现的AI驱动开发框架。它是对MCP、WebMCP、AgentSkills、智能体互联国家标准GB/Z 185-2026等开放标准的国产技术栈实现，提供了安全、高效的 AI 智能体运行环境。同时提供了多语言SDK适配各种技术栈。旨在为千行百业+AI提供更加坚实的开源基础设施。开源项目地址：<https://atomgit.com/uctoo/agentskills-runtime> 和 <https://github.com/UCTooCom/agentskills-runtime> 。配套的AIAgent Dashboard开源项目 <https://atomgit.com/UCToo/web-admin>
 
 ### 产品截图
 
-<table>
-  <tr>
-    <td align="center"><b>AI Builder 组织任务管理</b></td>
-    <td align="center"><b>开发者需求对接</b></td>
-  </tr>
-  <tr>
-    <td><img src="./docs/assets/aibuilder.png" alt="AI Builder" width="480"/></td>
-    <td><img src="./docs/assets/tasks.png" alt="Tasks" width="480"/></td>
-  </tr>
-  <tr>
-    <td align="center"><b>组织管理</b></td>
-    <td align="center"><b>Token 用量仪表盘</b></td>
-  </tr>
-  <tr>
-    <td><img src="./docs/assets/org.png" alt="Organization" width="480"/></td>
-    <td><img src="./docs/assets/tokenDashboard.png" alt="Token Dashboard" width="480"/></td>
-  </tr>
-  <tr>
-    <td align="center" colspan="2"><b>智能投研助理 Demo 演示</b></td>
-  </tr>
-  <tr>
-    <td align="center" colspan="2"><img src="./public/demo.gif" alt="智能投研助理 Demo 演示" width="480"/></td>
-  </tr>
+<table>  
+  <tr>  
+    <td align="center"><b>AI Builder 组织任务管理</b></td>  
+    <td align="center"><b>开发者需求对接</b></td>  
+  </tr>  
+  <tr>  
+    <td><img src="./docs/assets/aibuilder.png" alt="AI Builder" width="480"/></td>  
+    <td><img src="./docs/assets/tasks.png" alt="Tasks" width="480"/></td>  
+  </tr>  
+  <tr>  
+    <td align="center"><b>组织管理</b></td>  
+    <td align="center"><b>Token 用量仪表盘</b></td>  
+  </tr>  
+  <tr>  
+    <td><img src="./docs/assets/org.png" alt="Organization" width="480"/></td>  
+    <td><img src="./docs/assets/tokenDashboard.png" alt="Token Dashboard" width="480"/></td>  
+  </tr>  
+  <tr>  
+    <td align="center" colspan="2"><b>智能投研助理 Demo 演示</b></td>  
+  </tr>  
+  <tr>  
+    <td align="center" colspan="2"><img src="./public/demo.gif" alt="智能投研助理 Demo 演示" width="480"/></td>  
+  </tr>  
 </table>
 
 ### PC 端桌面客户端——最快上手方式
@@ -40,8 +42,19 @@ AgentSkills Runtime 是一个采用仓颉编程语言实现的AI驱动开发框�
 对绝大多数只想"用起来"的用户，**最快的方式是安装 PC 端桌面客户端**，无需克隆源码、配置仓颉工具链或手动建库。桌面客户端把仓颉语言实现的 runtime 内核、内嵌 PostgreSQL、以及 web-admin 管理前端打包成一个"安装即用"的整体。
 
 - **开源地址**：<https://atomgit.com/UCToo/agentskills-runtime-pc>
+
+
+
+
+
+
+
+
+
+
+
 - **技术栈**：Electron 42 + Vue 3 + Vite 8
-- **当前版本**：0.1.0 · **应用 ID**：`com.uctoo.agentskills-runtime-pc` · **产品名**：AgentSkills Runtime
+- **当前版本**：0.1.0 · **应用 ID**：`com.uctoo.agentskills-runtime-pc` · **产品名**：AgentSkills-runtime
 - **客户端职责**：首次启动自动解压 runtime、初始化 PostgreSQL、生成 `.env` 配置；随后自动拉起 PostgreSQL → runtime → web-admin 服务链，进入 AI Builder 首页即可使用
 - **附加能力**：注册 `agentskills://` 自定义协议、支持开机自启与系统托盘、内置 electron-updater 自动更新
 
@@ -59,9 +72,10 @@ AgentSkills Runtime 是一个采用仓颉编程语言实现的AI驱动开发框�
 
 ## 概述
 
-AgentSkills Runtime 是一个全面的框架，用于构建和执行 AI 智能体技能。它为遵循 agentskills 标准的 AI 智能体工具提供了安全、便携和智能的运行时环境。该框架基于仓颉编程语言构建，并融合了UCToo项目架构的先进特性。
+AgentSkills-runtime 是一个全面的框架，用于构建和执行 AI 智能体技能。它为遵循 agentskills 标准的 AI 智能体工具提供了安全、便携和智能的运行时环境。该框架基于仓颉编程语言构建，并融合了UCToo项目架构的先进特性。
 
 该框架包括：
+
 - 对 agentskills 标准的支持，包括 SKILL.md 文件的加载和验证
 - DSL 支持，包含 `@skill`、`@tool` 和 `@agent` 宏
 - 清晰的关注点分离的整洁架构（领域层、应用层、基础设施层）
@@ -88,18 +102,18 @@ AgentSkills Runtime 是一个全面的框架，用于构建和执行 AI 智能�
 - 作品描述：以全栈自研的 AgentSkills-runtime（仓颉语言 + Fountain ORM + PostgreSQL）为后端、`apps/web-admin`（Vue 3 + Vite + pinia-orm + OpenTiny）为前端，构建智能体软件工厂系统，将大型需求编译为两个可靠的业务应用：GitHub 风格的软件工程协作平台（`skills/github` 插件，10 张表：repository/branch/commit/repository_file/issue_comment/milestone/label/pull_request/pr_review/branch_protection）和 Google Sheets 风格的在线电子表格工作台（`skills/sheets` 插件，5 张表：workbook/worksheet/cell/validation_rule/pivot_table），实现需求拆解、模块委派、全流程可验证的核心价值。两个业务模块均遵循 SDD 铁律「二次开发底座优先」，通过 `loaddbinfo → plugingen（L3 进程隔离轨插件）→ crudweb` 确定性工具链生成，插件能力以 Service + Skill + Route 三维一体提供，并配套 web-admin 数据库管理界面。
 - 项目图片：`apps/agentskills-runtime/.codeartsdoer/specs/AgenticSoftwareFactoryHackathon/asfh1.png`、`asfh2.png`
 - 代码仓库（设置 Topic 为 `#agentic-software-factory`）：
-  1. 智能体运行时框架 https://atomgit.com/UCToo/agentskills-runtime
+  1. 智能体运行时框架 <https://atomgit.com/UCToo/agentskills-runtime>
   2. 黑客松规范驱动开发文档 `apps/agentskills-runtime/.codeartsdoer/specs/AgenticSoftwareFactoryHackathon`
   3. GitHub 协作平台插件 `apps/agentskills-runtime/skills/github`
   4. 电子表格工作台插件 `apps/agentskills-runtime/skills/sheets`
-  5. 可视化管理前端 https://atomgit.com/UCToo/web-admin
+  5. 可视化管理前端 <https://atomgit.com/UCToo/web-admin>
 - 项目文档（需求规格说明书：组件定位、领域术语、角色边界、DFX 约束、核心能力、数据模型等）：`apps/agentskills-runtime/.codeartsdoer/specs/AgenticSoftwareFactoryHackathon/spec.md`
-- 作品演示视频：官网 https://www.uctoo.com 可直接观看产品介绍视频
-- 可直接体验项目的链接（可选）：https://demo.uctoo.com
+- 作品演示视频：官网 <https://www.uctoo.com> 可直接观看产品介绍视频
+- 可直接体验项目的链接（可选）：<https://demo.uctoo.com>
 
-> **参赛作品**：金融行业应用 Agent 黑客松（2026/07/27 - 2026/08/08）
-> **演示视频**：[智能投研助理 Demo 录屏](./public/demo.mp4)
-> **项目源码**：https://atomgit.com/UCToo/agentskills-runtime
+> **参赛作品**：金融行业应用 Agent 黑客松（2026/07/27 - 2026/08/08）  
+> **演示视频**：[智能投研助理 Demo 录屏](./public/demo.mp4)  
+> **项目源码**：<https://atomgit.com/UCToo/agentskills-runtime>  
 > **技术文档**：本 README（产品文档 + 架构设计 + 核心模块 + 性能数据）
 
 ### 4.1 落地场景
@@ -107,22 +121,22 @@ AgentSkills Runtime 是一个全面的框架，用于构建和执行 AI 智能�
 本作品面向金融行业真实业务场景，以"智能投研助理（Investment Research Assistant）"为典型落地应用，实现金融行业 Agent 核心场景"自动抓取 → 数据清洗 → 要素提取 → 研报生成 → 结果落库 → 每日投资简报"的全流程自动化：
 
 1. **智能投研与每日投资简报**：自动抓取行情/公告/新闻等多源数据，清洗去重，提取估值、财务、事件、情绪等关键投资要素，生成结构化每日投资简报，按公司写入 `company` 表、研报内容写入 `tasks` 表，通过 aibuilder 模块可视化呈现，替代人工整理研报的低效流程。
-2. **金融行业 Agent 基础设施**：AgentSkills Runtime 提供标准化的技能运行环境（SKILL.md 加载校验、WASM 沙箱、RBAC 权限、MCP/WebMCP 集成、审计日志），金融业务 Agent 可在其上快速开发与安全运行，满足信创与合规要求。
+2. **金融行业 Agent 基础设施**：AgentSkills-runtime 提供标准化的技能运行环境（SKILL.md 加载校验、WASM 沙箱、RBAC 权限、MCP/WebMCP 集成、审计日志），金融业务 Agent 可在其上快速开发与安全运行，满足信创与合规要求。
 3. **金融业务系统集成**：基于仓颉语言高性能应用服务器（HTTP/HTTPS、WebSocket、SSE），Agent 与传统金融 ICT 基础设施无缝集成，打通数据抓取、分析、落库、呈现的完整闭环。
 
 ### 4.2 目标客户
 
-| 客户类型 | 典型场景 | 价值主张 |
-|---------|---------|---------|
-| 券商/基金投研部门 | 每日投资简报、个股分析、行业研报 | 研报生产效率提升，标准化输出 |
-| 银行/保险财富管理 | 客户持仓分析、市场资讯聚合 | 投顾内容自动化，提升服务覆盖面 |
-| 金融科技公司 | Agent 应用开发平台、投研数据服务 | 快速交付业务 Agent，降低开发成本 |
-| 金融监管/研究机构 | 市场数据监测、舆情分析 | 数据合规留痕，审计可追溯 |
-| 开发者/开源社区 | Agent 技能开发、标准实践 | 开放标准、国产自主可控技术栈 |
+| 客户类型      | 典型场景                | 价值主张                |
+| --------- | ------------------- | ------------------- |
+| 券商/基金投研部门 | 每日投资简报、个股分析、行业研报    | 研报生产效率提升，标准化输出      |
+| 银行/保险财富管理 | 客户持仓分析、市场资讯聚合       | 投顾内容自动化，提升服务覆盖面     |
+| 金融科技公司    | Agent 应用开发平台、投研数据服务 | 快速交付业务 Agent，降低开发成本 |
+| 金融监管/研究机构 | 市场数据监测、舆情分析         | 数据合规留痕，审计可追溯        |
+| 开发者/开源社区  | Agent 技能开发、标准实践     | 开放标准、国产自主可控技术栈      |
 
 ### 4.3 商业模式
 
-1. **开源社区版（免费）**：AgentSkills Runtime 以 MIT 协议开源，提供完整技能运行环境与智能投研助理技能（investment-research-assistant），吸引开发者生态共建。
+1. **开源社区版（免费）**：AgentSkills-runtime 以 MIT 协议开源，提供完整技能运行环境与智能投研助理技能（investment-research-assistant），吸引开发者生态共建。
 2. **企业私有化部署（License）**：面向金融机构提供私有化部署版本，内置 PostgreSQL、RBAC 权限体系、审计日志、国产化技术栈（仓颉 + 昇腾算力），满足金融信创与数据安全要求，按年度 License 收费。
 3. **云服务订阅（SaaS）**：提供托管式 Agent 运行平台与智能投研服务订阅，按席位/调用量计费，降低中小金融机构的 AI 应用门槛。可与公有云及大模型厂商等产业链上下游合作，开源项目已支持云原生部署和多渠道大模型接入。
 4. **增值服务**：行业技能定制开发、数据源接入集成、系统部署运维、培训与技术支持等专业服务收入。
@@ -131,14 +145,14 @@ AgentSkills Runtime 是一个全面的框架，用于构建和执行 AI 智能�
 
 本次参赛核心交付物为 `skills/investment-research-assistant` 技能，实现"**自动抓取 → 数据清洗 → 要素提取 → 研报生成 → 结果落库 → 每日投资简报**"六步全流程 SOP：
 
-| 环节 | 实现 | 说明 |
-|------|------|------|
-| 1. 自动抓取 | `scripts/fetch_market_data.py` + `web_fetch` / `http_request` | 行情/公告/新闻/宏观多源合规数据抓取 |
-| 2. 数据清洗 | `scripts/clean_market_data.py` | 去重、去噪、格式统一、无效数据剔除 |
-| 3. 要素提取 | `scripts/extract_factors.py` | 估值/财务/事件/情绪等投资要素 |
-| 4. 研报生成 | 昇腾 API（AtomGit）大模型 | 结构化每日投资简报（含结论/看点/风险提示） |
-| 5. 结果落库 | `scripts/save_report_to_db.py` | 公司写入 `company` 表、研报写入 `tasks` 表 |
-| 6. 简报输出 | `COMPOSITION.yaml` 声明式编排 | 通过 aibuilder 模块可视化呈现 |
+| 环节      | 实现                                                            | 说明                              |
+| ------- | ------------------------------------------------------------- | ------------------------------- |
+| 1. 自动抓取 | `scripts/fetch_market_data.py` + `web_fetch` / `http_request` | 行情/公告/新闻/宏观多源合规数据抓取             |
+| 2. 数据清洗 | `scripts/clean_market_data.py`                                | 去重、去噪、格式统一、无效数据剔除               |
+| 3. 要素提取 | `scripts/extract_factors.py`                                  | 估值/财务/事件/情绪等投资要素                |
+| 4. 研报生成 | 昇腾 API（AtomGit）大模型                                            | 结构化每日投资简报（含结论/看点/风险提示）          |
+| 5. 结果落库 | `scripts/save_report_to_db.py`                                | 公司写入 `company` 表、研报写入 `tasks` 表 |
+| 6. 简报输出 | `COMPOSITION.yaml` 声明式编排                                      | 通过 aibuilder 模块可视化呈现            |
 
 - **输入参数**：`companies`（如 `600519,000858`）、`date`、`data_sources`、`output_dir`
 - **输出产物**：`output/raw/`、`output/clean/`、`output/factors/`、`output/brief/` + 数据库落库记录
@@ -161,33 +175,33 @@ python3 scripts/save_report_to_db.py --report output/brief/2026-08-07.md
 
 如需查阅 `investment-research-assistant` 技能一次完整运行的实际流程日志、工作产出物和 SDD 开发工程目录，请参考以下位置：
 
-| 资源 | 路径 | 说明 |
-|------|------|------|
-| 运行流程日志 | `logs/agentskills-runtime.log` | runtime 端完整记录技能六步 SOP 的执行链路、工具调用、大模型 reasoning 思维链事件、报错与降级过程 |
-| 启动日志 | `logs/runtime_start.log` | runtime 服务启动过程日志（含 MCP/WebMCP/SSE 监听初始化、技能加载、权限与数据库连接） |
-| Web 控制台日志 | `logs/web_console.md` | web 端对话窗口的实际运行交互记录（含思维链动态显示、取消聊天等前端行为） |
-| 技能工作产出 | `skills/investment-research-assistant/output/` | 技能六步 SOP 的实际产出物目录：`raw/`（原始抓取 JSON）、`clean/`（清洗后 JSON）、`factors/`（要素 JSON）、`brief/`（投资简报 Markdown）、`sql/`（落库 SQL） |
-| SDD 工程目录 | `.codeartsdoer/specs/fintech-agent-hackathon/` | 规范驱动开发（SDD）的完整工程文档：赛事要求、需求规格、技术设计、任务清单、迭代优化分析报告（`optimization-report.md`）与实施方案（`optimization-plan.md`） |
+| 资源        | 路径                                             | 说明                                                                                                                |
+| --------- | ---------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| 运行流程日志    | `logs/agentskills-runtime.log`                 | runtime 端完整记录技能六步 SOP 的执行链路、工具调用、大模型 reasoning 思维链事件、报错与降级过程                                                      |
+| 启动日志      | `logs/runtime_start.log`                       | runtime 服务启动过程日志（含 MCP/WebMCP/SSE 监听初始化、技能加载、权限与数据库连接）                                                            |
+| Web 控制台日志 | `logs/web_console.md`                          | web 端对话窗口的实际运行交互记录（含思维链动态显示、取消聊天等前端行为）                                                                            |
+| 技能工作产出    | `skills/investment-research-assistant/output/` | 技能六步 SOP 的实际产出物目录：`raw/`（原始抓取 JSON）、`clean/`（清洗后 JSON）、`factors/`（要素 JSON）、`brief/`（投资简报 Markdown）、`sql/`（落库 SQL） |
+| SDD 工程目录  | `.codeartsdoer/specs/fintech-agent-hackathon/` | 规范驱动开发（SDD）的完整工程文档：赛事要求、需求规格、技术设计、任务清单、迭代优化分析报告（`optimization-report.md`）与实施方案（`optimization-plan.md`）            |
 
 > **迭代优化说明**：`optimization-report.md` 与 `optimization-plan.md` 按每一轮实测迭代追加章节（当前至 V17），完整记录每轮实测发现的根因、日志证据、修复方案与验证清单，是理解技能演进历程和复现修复过程的核心参考。
 
 ### 4.5 规范驱动开发方法论（评审指南）
 
-本作品严格遵循**规范驱动开发（Specification-Driven Development）**方法论，全流程按"需求规格 → 技术设计 → 任务清单 → 编码落地 → 验证发布"的规范链路交付，全部工程文档位于 `.codeartsdoer/specs/fintech-agent-hackathon/` 目录：
+本作品严格遵循**规范驱动开发（Specification-Driven Development）**&#x65B9;法论，全流程按"需求规格 → 技术设计 → 任务清单 → 编码落地 → 验证发布"的规范链路交付，全部工程文档位于 `.codeartsdoer/specs/fintech-agent-hackathon/` 目录：
 
-| 文档 | 定位（定义什么） | 评审重点 |
-|------|----------------|---------|
-| `comp.md` | 赛事要求（比赛规则 / 评审标准） | 对照金融场景、必须能跑、解决真问题三个硬性要求 |
-| `spec.md` | 需求规格（做什么） | 功能范围、六步 SOP、合规与安全边界 |
-| `design.md` | 技术设计（怎么做） | 总体架构图、技术选型、数据流设计 |
-| `tasks.md` | 编码任务清单（按什么顺序做） | 阶段划分与完成状态（Phase 0-5） |
-| `publish.md` | 提交要求（交付什么） | 交付件清单（可运行代码 + 录屏 + 技术文档 + 商业化说明） |
+| 文档           | 定位（定义什么）          | 评审重点                             |
+| ------------ | ----------------- | -------------------------------- |
+| `comp.md`    | 赛事要求（比赛规则 / 评审标准） | 对照金融场景、必须能跑、解决真问题三个硬性要求          |
+| `spec.md`    | 需求规格（做什么）         | 功能范围、六步 SOP、合规与安全边界              |
+| `design.md`  | 技术设计（怎么做）         | 总体架构图、技术选型、数据流设计                 |
+| `tasks.md`   | 编码任务清单（按什么顺序做）    | 阶段划分与完成状态（Phase 0-5）             |
+| `publish.md` | 提交要求（交付什么）        | 交付件清单（可运行代码 + 录屏 + 技术文档 + 商业化说明） |
 
 **评审建议**：评委可先阅读 `comp.md` 对照赛事要求，再按 `spec.md → design.md → tasks.md` 顺序查阅工程文档理解设计链路；实际运行验证请参考 4.4 节"如何使用与复现"步骤，重点考察作品是否满足"金融场景、必须能跑、解决真问题"三个硬性要求，以及是否运行在昇腾 AI 算力底座之上。
 
 ### 4.6 演示视频
 
-https://atomgit.com/UCToo/agentskills-runtime/blob/main/public/demo.mp4
+<https://atomgit.com/UCToo/agentskills-runtime/blob/main/public/demo.mp4>
 
 > 也可[下载演示视频](./public/demo.mp4)本地观看。
 
@@ -220,35 +234,36 @@ https://atomgit.com/UCToo/agentskills-runtime/blob/main/public/demo.mp4
 
 ### 智能体互联国家标准（GB/Z 185-2026）支持
 
-AgentSkills Runtime 已实现对《人工智能 智能体互联》国家标准（GB/Z 185.1~185.7-2026）的支持，采用**双模式分层架构**：
+AgentSkills-runtime 已实现对《人工智能 智能体互联》国家标准（GB/Z 185.1~185.7-2026）的支持，采用**双模式分层架构**：
 
 - **本地模式（Local Mode）**：面向同一系统内 Agent 间协作场景，复用现有 uctoo_user + RBAC 体系进行身份管理，复用 agent_messages + agent_tasks 进行消息传递，扩展国标数据模型（ACS 描述格式、交互消息/任务/会话结构）。系统默认运行在本地模式。
 - **互联模式（Interconnection Mode）**：面向需要与外部系统智能体互联的场景，在本地模式基础上完整实现 GB/Z 185.2~185.7 能力，对接 ACPs 注册服务、CA 服务、发现服务、MQ 服务，叠加 AIC 身份码、CAI 凭证、mTLS 认证等分布式能力。互联模式是本地模式的超集。
 
 #### 核心能力
 
-| 国标部分 | 能力 | 本地模式 | 互联模式 |
-|----------|------|----------|----------|
-| GB/Z 185.2 | 智能体身份管理（AIC/CAI） | uctoo_user + RBAC | ACPs 注册服务 + AIC + CAI + mTLS |
-| GB/Z 185.3 | 智能体可信注册（ATR） | 本地自动创建 | ACPs 注册服务完整流程 |
-| GB/Z 185.4 | 智能体能力描述（ACS） | agents + agent_skills 表扩展 | 同步到 ACPs 注册/发现服务 |
-| GB/Z 185.5 | 智能体发现（ADP） | 本地 agents 表查询 | ACPs 发现服务跨系统发现 |
-| GB/Z 185.6 | 智能体交互协议（AIP） | agent_messages + agent_tasks | MQ 消息分发 + mTLS 认证 |
-| GB/Z 185.7 | 工具调用 | 复用 MCP 工具体系 | 复用 MCP 工具体系 |
+| 国标部分       | 能力               | 本地模式                         | 互联模式                         |
+| ---------- | ---------------- | ---------------------------- | ---------------------------- |
+| GB/Z 185.2 | 智能体身份管理（AIC/CAI） | uctoo_user + RBAC            | ACPs 注册服务 + AIC + CAI + mTLS |
+| GB/Z 185.3 | 智能体可信注册（ATR）     | 本地自动创建                       | ACPs 注册服务完整流程                |
+| GB/Z 185.4 | 智能体能力描述（ACS）     | agents + agent_skills 表扩展    | 同步到 ACPs 注册/发现服务             |
+| GB/Z 185.5 | 智能体发现（ADP）       | 本地 agents 表查询                | ACPs 发现服务跨系统发现               |
+| GB/Z 185.6 | 智能体交互协议（AIP）     | agent_messages + agent_tasks | MQ 消息分发 + mTLS 认证            |
+| GB/Z 185.7 | 工具调用             | 复用 MCP 工具体系                  | 复用 MCP 工具体系                  |
+
 
 #### 数据库扩展
 
 agents 表新增 AIP 相关字段：
 
-| 字段 | 类型 | 说明 |
-|------|------|------|
-| `aic` | varchar(128) | 智能体身份码(AIC)，符合GB/Z 185.2 OID格式 |
-| `identity_status` | varchar(20) | AIP身份状态：none/active/locked/revoked |
-| `aip_registered_at` | timestamptz | AIP身份注册时间 |
-| `capabilities` | jsonb | 辅助功能描述(ACS)，符合GB/Z 185.4 |
-| `default_input_types` | jsonb | 默认输入类型(ACS)，符合GB/Z 185.4 |
-| `default_output_types` | jsonb | 默认输出类型(ACS)，符合GB/Z 185.4 |
-| `discoverable` | bool | 是否允许被智能体发现，符合GB/Z 185.5 |
+| 字段                     | 类型           | 说明                                 |
+| ---------------------- | ------------ | ---------------------------------- |
+| `aic`                  | varchar(128) | 智能体身份码(AIC)，符合GB/Z 185.2 OID格式     |
+| `identity_status`      | varchar(20)  | AIP身份状态：none/active/locked/revoked |
+| `aip_registered_at`    | timestamptz  | AIP身份注册时间                          |
+| `capabilities`         | jsonb        | 辅助功能描述(ACS)，符合GB/Z 185.4           |
+| `default_input_types`  | jsonb        | 默认输入类型(ACS)，符合GB/Z 185.4           |
+| `default_output_types` | jsonb        | 默认输出类型(ACS)，符合GB/Z 185.4           |
+| `discoverable`         | bool         | 是否允许被智能体发现，符合GB/Z 185.5            |
 
 #### AGENTS.md 格式扩展
 
@@ -270,6 +285,7 @@ default_output_types: []       # 默认输出类型
 #### MQ 消息分发适配器
 
 互联模式下通过 AcpsMqAdapter 实现 GB/Z 185.6 群组交互消息的可靠分发，基于 activemq4cj（仓颉 ActiveMQ SDK，JMS 2.0 规范实现）封装，支持：
+
 - 点对点和发布/订阅双模式消息通道
 - 持久订阅与事务消息
 - Failover 自动重连
@@ -279,47 +295,55 @@ default_output_types: []       # 默认输出类型
 > 详细设计文档参见 `.codeartsdoer/specs/aip-implementation/` 和 `.codeartsdoer/specs/aip-mq-adapter/`。
 
 ### AgentSkills 标准支持
+
 - 根据 agentskills 规范从 SKILL.md 文件加载技能
 - 带验证的 YAML 前置元数据解析
 - 用于技能指令的 Markdown 正文处理
 - 外部资源访问（scripts/、references/、assets/）
 
 ### DSL 支持
+
 - `@skill` 宏用于声明式技能定义
 - `@tool` 宏用于工具定义
 - `@agent` 宏用于智能体定义
 
 ### 安全性
+
 - 基于 WASM 的安全沙箱，支持组件模型
 - 基于能力的访问控制（文件系统、网络等）
 - 资源配额和执行限制
 - 执行上下文隔离
 
 ### 搜索与发现
+
 - 具有混合密集+稀疏搜索的高级 RAG 搜索（向量嵌入 + BM25 与 RRF 融合）
 - 交叉编码器重排序以提高精度
 - 带意图分类和实体提取的查询理解
 - 用于令牌高效输出的上下文压缩
 
 ### 多格式技能支持
+
 - 支持组件模型的 WASM 组件执行
 - 遵循 agentskills 标准的 SKILL.md 文件解析和执行
 - 格式无关的技能接口
 - 动态格式检测和验证
 
 ### MCP 集成
+
 - 从技能清单动态发现工具
 - 与 MCP 协议的语义搜索集成
 - 大型技能目录的分页支持
 - 带嵌入式 Web UI 的 HTTP 流模式
 
 ### 多语言生态系统支持
+
 - **跨语言互操作性**：支持不同编程语言编写的技能在同一运行时环境中协同工作
 - **语言适配器**：为不同编程语言提供标准化的技能接口适配器
 - **统一 API 层**：抽象底层实现细节，提供一致的编程接口
 - **依赖管理**：智能处理多语言项目的依赖关系和版本冲突
 
 ### 多语言 SDK 支持
+
 - **JavaScript/TypeScript SDK**：完整的 Node.js 和浏览器环境支持，用于 Web 应用和前端集成
 - **Python SDK**：集成流行的 Python AI 和数据科学库，适用于数据分析和 AI 模型集成
 - **Java SDK**：企业级应用和 Android 平台支持，适用于大型企业系统
@@ -328,6 +352,7 @@ default_output_types: []       # 默认输出类型
 - **C# SDK**：.NET 生态系统和 Windows 平台集成，适用于企业内部系统
 
 ### SDK 核心价值
+
 - **传统系统 + AI**：为现有数字系统快速集成 AI 能力，无需重构现有架构
 - **技能市场对接**：通过 SDK 轻松访问技能市场，实现能力无限扩展
 - **标准化集成**：提供统一的 API 接口，简化跨语言集成复杂度
@@ -336,11 +361,12 @@ default_output_types: []       # 默认输出类型
 
 ## 内置工具 v2.0
 
-AgentSkills Runtime v2.0 提供了完整的内置工具集,支持CLI、HTTP和内部API三种调用方式,所有工具都集成了RBAC权限体系。
+AgentSkills-runtime v2.0 提供了完整的内置工具集,支持CLI、HTTP和内部API三种调用方式,所有工具都集成了RBAC权限体系。
 
 ### 工具分类
 
 #### 文件系统工具 (9个)
+
 - `file_read` - 文件读取 (敏感级别: 低)
 - `file_write` - 文件写入 (敏感级别: 中)
 - `file_edit` - 文件编辑 (敏感级别: 中)
@@ -352,20 +378,24 @@ AgentSkills Runtime v2.0 提供了完整的内置工具集,支持CLI、HTTP和�
 - `directory_create` - 创建目录 (敏感级别: 中)
 
 #### 网络工具 (4个)
+
 - `http_request` - HTTP请求 (敏感级别: 中)
 - `web_fetch` - 网页抓取 (敏感级别: 低)
 - `firecrawl` - Firecrawl爬虫 (敏感级别: 中)
 - `browser_tool` - 浏览器工具 (敏感级别: 中)
 
 #### 技能工具 (2个)
+
 - `skill_initializer` - 技能初始化 (敏感级别: 中)
 - `skill_packager` - 技能打包 (敏感级别: 中)
 
 #### 代码生成工具 (2个)
+
 - `template_engine` - 模板引擎 (敏感级别: 低)
 - `code_snippet_generator` - 代码片段生成 (敏感级别: 低)
 
 #### CLI工具 (1个)
+
 - `cli_execute` - CLI命令执行 (敏感级别: 高,需确认)
 
 ### HTTP接口
@@ -373,11 +403,13 @@ AgentSkills Runtime v2.0 提供了完整的内置工具集,支持CLI、HTTP和�
 **基础路径**: `/api/v1/tools`
 
 **接口列表**:
+
 - `GET /api/v1/tools/list` - 获取工具列表
 - `GET /api/v1/tools/:toolName/info` - 获取工具信息
 - `POST /api/v1/tools/:toolName` - 调用工具
 
 **使用示例**:
+
 ```bash
 # 获取工具列表
 curl -X GET https://javatoarktsapi.uctoo.com/api/v1/tools/list \
@@ -393,6 +425,7 @@ curl -X POST https://javatoarktsapi.uctoo.com/api/v1/tools/file_read \
 ### 权限体系
 
 所有工具调用都受RBAC权限体系保护:
+
 - **敏感级别**: 低(1)、中(2)、高(3)
 - **权限检查**: 每次调用都验证用户权限
 - **审计日志**: 所有操作记录到数据库
@@ -402,7 +435,7 @@ curl -X POST https://javatoarktsapi.uctoo.com/api/v1/tools/file_read \
 
 ## 高性能应用服务器
 
-AgentSkills Runtime 内置了高性能HTTP/HTTPS应用服务器,提供企业级的API服务能力。
+AgentSkills-runtime 内置了高性能HTTP/HTTPS应用服务器,提供企业级的API服务能力。
 
 ### 服务器特性
 
@@ -416,18 +449,21 @@ AgentSkills Runtime 内置了高性能HTTP/HTTPS应用服务器,提供企业级�
 ### 核心组件
 
 #### HTTPServer
+
 - 支持HTTP/HTTPS协议
 - 可配置的线程池
 - 请求/响应拦截器
 - 静态文件服务
 
 #### Router
+
 - RESTful路由支持
 - 路径参数提取
 - 路由分组
 - 中间件挂载
 
 #### Middleware
+
 - `DeserializeUserMiddleware` - JWT认证
 - `RequirePermissionMiddleware` - 权限检查
 - `CORSMiddleware` - 跨域支持
@@ -473,26 +509,31 @@ cjpm run --skip-build --name magic.app
 ## 核心特性
 
 ### 🚀 高性能执行
+
 - **高性能**:  基于仓颉编程语言的高性能运行时
 - **强安全**:  WASM 沙箱安全执行环境  + 多层权限控制的安全架构
 - **标准化**: 完全兼容 AgentSkills 开放标准规范
 
 ### 🔒 安全可靠
+
 - **执行隔离**: 多层安全防护机制
 - **权限控制**: 细粒度的权限管理和资源访问控制
 - **审计追踪**: 完整的操作日志和安全审计机制
 
 ### 📦 标准兼容
+
 - 完全兼容 AgentSkills 开放标准
 - 支持 SKILL.md 文件格式
 - 实现标准的 YAML 前置元数据规范
 
 ### 🔧 易用性
+
 - **简单集成**: 提供简洁的 API 接口
 - **丰富示例**: 多样化的使用示例和最佳实践
 - **详细文档**: 完善的中英文技术文档
 
 ### 🔧 灵活扩展
+
 - 插件化架构设计
 - 支持自定义技能开发
 - 丰富的 API 接口和工具集
@@ -501,7 +542,7 @@ cjpm run --skip-build --name magic.app
 
 ### 最简单的使用方案（推荐）
 
-如果您想快速体验 AgentSkills Runtime 的功能，**无需下载本项目源码**，只需克隆 UCToo 项目即可：
+如果您想快速体验 AgentSkills-runtime 的功能，**无需下载本项目源码**，只需克隆 UCToo 项目即可：
 
 #### 部署步骤
 
@@ -509,7 +550,6 @@ cjpm run --skip-build --name magic.app
    ```bash
    git clone https://atomgit.com/UCToo/web-admin.git
    ```
-
 2. **运行安装助手**
    - 双击运行 `web-admin/start-installer.bat`（Windows系统）
    - 或在命令行中执行：
@@ -517,20 +557,17 @@ cjpm run --skip-build --name magic.app
      cd web-admin
      start-installer.bat
      ```
-
 3. **跟随安装助手配置环境**
    - 安装助手会自动检查环境（Node.js、PostgreSQL、Redis等）
    - 配置数据库连接信息
    - 配置SSL证书（开发环境可选择自签名证书）
    - 配置大模型API Key（支持 DeepSeek、OpenAI、华为云 MaaS 等）
    - 创建管理员账号
-
 4. **使用 web-admin 中的 JavaScript SDK**
-   - 安装完成后，web-admin 已内置 AgentSkills Runtime JavaScript SDK
+   - 安装完成后，web-admin 已内置 AgentSkills-runtime JavaScript SDK
    - 在 web-admin 管理后台中通过安装向导或配置页面安装并启动 agentskills-runtime
-
 5. **登录使用智能体应用**
-   - 打开 web-admin 管理后台（默认地址：http://localhost:3031）
+   - 打开 web-admin 管理后台（默认地址：<http://localhost:3031）>
    - 使用创建的管理员账号登录
    - 访问 **AI 模块 -> 对话页面** 使用智能体功能
    - 使用自然语言与 AI 对话，实现对数据库的 CRUD 操作
@@ -540,6 +577,7 @@ cjpm run --skip-build --name magic.app
      - *"统计本月订单总金额"*
 
 #### 方案优势
+
 - **零配置**: 无需安装仓颉编程语言环境
 - **即开即用**: 一键启动安装助手，自动配置完整运行环境
 - **功能完整**: 支持内置的 uctoo-api-skill 技能，实现自然语言数据库操作
@@ -551,10 +589,11 @@ cjpm run --skip-build --name magic.app
 如果您需要对 runtime 进行二次开发或贡献代码，请参考以下步骤：
 
 #### 环境要求
-- 仓颉编程语言环境 (https://cangjie-lang.cn/)
+
+- 仓颉编程语言环境 (<https://cangjie-lang.cn/>)
 - 支持的操作系统: Windows/Linux/macOS
 - **Windows 系统特别要求**: 需要安装 OpenSSL 库以支持 WebSocket 通信
-  - 下载地址: https://slproweb.com/products/Win32OpenSSL.html
+  - 下载地址: <https://slproweb.com/products/Win32OpenSSL.html>
   - 安装时选择 "Copy OpenSSL DLLs to: The OpenSSL binaries (/bin) directory"
   - 确保 OpenSSL 的 bin 目录已添加到系统 PATH 环境变量
 
@@ -570,6 +609,7 @@ cd agentskills-runtime
 ```
 
 ### 运行示例
+
 ```bash
 # 构建项目（Windows 需要配置CANGJIE_HOME、CANGJIE_STDX_PATH环境变量）
 cjpm build
@@ -577,6 +617,7 @@ cjpm build
 ```
 
 ### 运行 API 服务
+
 ```bash
 # 在默认端口上运行 API 服务（端口由 .env 的 PORT 决定，默认 8080）。
 cjpm run --skip-build --name magic.app
@@ -588,7 +629,7 @@ cjpm run --skip-build --name magic.app 8080
 
 ### 代码生成工具（crudgen / crudweb）
 
-AgentSkills Runtime 内置了两个代码生成工具，可从数据库表结构自动生成后端 CRUD 模块和前端 Web 页面，实现代码定义规范（CDS）特性，确保架构稳定不腐化。
+AgentSkills-runtime 内置了两个代码生成工具，可从数据库表结构自动生成后端 CRUD 模块和前端 Web 页面，实现代码定义规范（CDS）特性，确保架构稳定不腐化。
 
 > **重要提示**：必须使用 `cjpm run` 命令执行代码生成工具，不能直接运行 target 目录下的 exe 文件（会因 DLL 路径问题导致启动失败）。工作目录必须是 agentskills-runtime 项目根目录。
 
@@ -611,6 +652,7 @@ cjpm run --skip-build --name magic.app.tools.crudgen --run-args="--help"
 ```
 
 **生成内容**：
+
 - PO（持久化对象）：`src/app/po/uctoo/<table_name>PO.cj`
 - Model（模型）：`src/app/models/uctoo/<TableName>.cj`
 - DAO（数据访问层）：`src/app/dao/uctoo/<TableName>DAO.cj`
@@ -641,6 +683,7 @@ cjpm run --skip-build --name magic.app.tools.crudweb --run-args="--help"
 ```
 
 **生成内容**（输出到 `WEB_CRUD_OUTPUT_DIR` 配置的目录，追加 `/src/` 路径）：
+
 - 页面入口：`views/database/<db_name>/<table_name>/index.vue`
 - 新增组件：`views/database/<db_name>/<table_name>/components/add-<table_name>.vue`
 - 数据表格：`views/database/<db_name>/<table_name>/components/<table_name>-table.vue`
@@ -649,6 +692,7 @@ cjpm run --skip-build --name magic.app.tools.crudweb --run-args="--help"
 - 自动更新 Store 的 `index.ts` 导出
 
 **环境变量配置**（在 `.env` 文件中）：
+
 ```ini
 # Web CRUD 代码输出根目录（crudweb 会自动追加 /src/ 子目录）
 WEB_CRUD_OUTPUT_DIR=D:\path\to\web-admin
@@ -659,8 +703,10 @@ WEB_CRUD_OUTPUT_DIR=D:\path\to\web-admin
 `plugingen` 是与 `crudgen` 同构的确定性生成工具，但产物落在**插件轨**而非宿主轨：它从 `db_info` 读取表结构，按"三维一体"插件目录规范生成 `skills/{name}/`（SKILL.md + plugin.yaml + scripts/cj/ 五层 CRUD + 插件入口）。新能力一律以插件形态交付，不再向 `src/app` 与 `AutoRouteConfig.cj` 追加代码。
 
 > **crudgen vs plugingen 选型**：
+>
 > - **crudgen**：生成**宿主模块**到 `src/app/`，自动追加 `AutoRouteConfig.cj`——面向存量冻结的宿主本体（只减不增通道）。
 > - **plugingen**：生成**插件**到 `skills/{name}/`，经 `build.cj` 的 build-sync（PS-T015）同步到 `src/plugins/{name}/` 参与编译，包名 `magic.plugins.{name}`——面向未来新插件（双轨并存的插件轨）。
+
 
 ```bash
 # 表驱动：从 db_info 读表结构，生成五层 CRUD 插件到 skills/{name}/
@@ -678,27 +724,27 @@ cjpm run --skip-build --name magic.plugin.tools.plugingen --run-args="--help"
 
 **选项**：
 
-| 选项 | 说明 |
-|------|------|
+| 选项             | 说明                               |
+| -------------- | -------------------------------- |
 | `--name <插件名>` | 插件唯一名（必填）。小写字母/数字/下划线，连字符自动转下划线。 |
-| `--db <数据库名>` | 表驱动模式：数据库名（读 `db_info` 表结构）。 |
-| `--table <表名>` | 表驱动模式：表名。 |
-| `--blank` | 生成空白插件骨架（跳过表结构）。 |
-| `--help`, `-h` | 显示帮助。 |
+| `--db <数据库名>`  | 表驱动模式：数据库名（读 `db_info` 表结构）。     |
+| `--table <表名>` | 表驱动模式：表名。                        |
+| `--blank`      | 生成空白插件骨架（跳过表结构）。                 |
+| `--help`, `-h` | 显示帮助。                            |
 
 **生成内容**（产物在 `skills/{name}/`）：
 
-| 产物 | 路径 | 说明 |
-|------|------|------|
-| 技能定义 | `skills/{name}/SKILL.md` | SkillEngine 资产，不编译 |
-| 插件清单 | `skills/{name}/plugin.yaml` | 插件静态元数据（name/version/entry/tables/routes） |
-| 包占位 | `skills/{name}/scripts/cj/pkg.cj` | 仓颉包声明 `package magic.plugins.{name}` |
-| PO 层 | `skills/{name}/scripts/cj/{ClassName}PO.cj` | 持久化对象 |
-| DAO 层 | `skills/{name}/scripts/cj/{ClassName}DAO.cj` | 数据访问 |
-| Service 层 | `skills/{name}/scripts/cj/{ClassName}Service.cj` | 业务逻辑 |
-| Controller 层 | `skills/{name}/scripts/cj/{ClassName}Controller.cj` | 控制器 |
-| Route 层 | `skills/{name}/scripts/cj/{ClassName}Route.cj` | 路由（`@ModuleRoute` 注解） |
-| 插件入口 | `skills/{name}/scripts/cj/{ClassName}Plugin.cj` | `@Plugin` 注解，`onLoad` 接线 Service→Controller |
+| 产物           | 路径                                                  | 说明                                          |
+| ------------ | --------------------------------------------------- | ------------------------------------------- |
+| 技能定义         | `skills/{name}/SKILL.md`                            | SkillEngine 资产，不编译                          |
+| 插件清单         | `skills/{name}/plugin.yaml`                         | 插件静态元数据（name/version/entry/tables/routes）   |
+| 包占位          | `skills/{name}/scripts/cj/pkg.cj`                   | 仓颉包声明 `package magic.plugins.{name}`        |
+| PO 层         | `skills/{name}/scripts/cj/{ClassName}PO.cj`         | 持久化对象                                       |
+| DAO 层        | `skills/{name}/scripts/cj/{ClassName}DAO.cj`        | 数据访问                                        |
+| Service 层    | `skills/{name}/scripts/cj/{ClassName}Service.cj`    | 业务逻辑                                        |
+| Controller 层 | `skills/{name}/scripts/cj/{ClassName}Controller.cj` | 控制器                                         |
+| Route 层      | `skills/{name}/scripts/cj/{ClassName}Route.cj`      | 路由（`@ModuleRoute` 注解）                       |
+| 插件入口         | `skills/{name}/scripts/cj/{ClassName}Plugin.cj`     | `@Plugin` 注解，`onLoad` 接线 Service→Controller |
 
 同时自动追加宿主加载清单条目到 `config/plugins.yaml`（含 `name`/`className`/`enabled`/`order`/`routeClass`/`config`）。
 
@@ -726,16 +772,17 @@ database（根菜单）
 
 > **依赖校验**：build-sync 在同步前对 `plugin.yaml` 的 `dependencies` 做轻量 warn 级校验（缺失 `skills/{dep}/` 目录时打印 WARN），硬校验由运行期 `PluginLoader` 承担。
 
+
 ### 一切皆技能：插件系统完整指南
 
-AgentSkills Runtime 遵循"**一切皆技能**"的设计哲学——所有新能力一律以插件形态交付，不再向 `src/app` 与 `AutoRouteConfig.cj` 追加代码。插件系统分四个阶段演进：
+AgentSkills-runtime 遵循"**一切皆技能**"的设计哲学——所有新能力一律以插件形态交付，不再向 `src/app` 与 `AutoRouteConfig.cj` 追加代码。插件系统分四个阶段演进：
 
-| 阶段 | 版本 | 晋级门槛 | 状态 |
-|------|------|---------|------|
-| 一：插件框架核心 | v0.5 | 集成测试全绿，存量功能回归无损 | ✅ 完成 |
-| 二：增量插件化就位 | v0.6 | 第一个真实新插件不经框架代码修改上线 | ✅ 验证通过 |
-| 三：L2 动态加载 | v0.7~v0.9 | 不重编宿主装上一个新插件 | ✅ 完成 |
-| 四：插件市场 | v1.0/v1.1 | 第三方可独立发布插件 | ⏳ 规划中 |
+| 阶段        | 版本        | 晋级门槛               | 状态     |
+| --------- | --------- | ------------------ | ------ |
+| 一：插件框架核心  | v0.5      | 集成测试全绿，存量功能回归无损    | ✅ 完成   |
+| 二：增量插件化就位 | v0.6      | 第一个真实新插件不经框架代码修改上线 | ✅ 验证通过 |
+| 三：L2 动态加载 | v0.7~v0.9 | 不重编宿主装上一个新插件       | ✅ 完成   |
+| 四：插件市场    | v1.0/v1.1 | 第三方可独立发布插件         | ⏳ 规划中  |
 
 #### 插件系统架构
 
@@ -791,20 +838,22 @@ cjpm run --skip-build --name magic.plugin.tools.plugingen \
 
 **插件三维一体结构**：
 
-| 维度 | 产物 | 说明 |
-|------|------|------|
-| Service | `{ClassName}Service.cj` | 业务逻辑，经 ServiceRegistry 类型安全轨暴露 |
-| Skill | `SKILL.md` | SkillEngine 资产，经 SkillBridge 自动注册 |
-| Route | `{ClassName}Route.cj` | `@ModuleRouteAnnotation` 声明式路由，经 PluginRouteScanner 反射注册 |
+| 维度      | 产物                      | 说明                                                       |
+| ------- | ----------------------- | -------------------------------------------------------- |
+| Service | `{ClassName}Service.cj` | 业务逻辑，经 ServiceRegistry 类型安全轨暴露                           |
+| Skill   | `SKILL.md`              | SkillEngine 资产，经 SkillBridge 自动注册                        |
+| Route   | `{ClassName}Route.cj`   | `@ModuleRouteAnnotation` 声明式路由，经 PluginRouteScanner 反射注册 |
 
 #### 插件加载机制
 
 **L1 反射加载**（阶段一~二，存量轨）：
+
 - `ClassTypeInfo.get(全限定名)` → `findAnnotation<PluginAnnotation>()` → `ConstructorInfo.apply` 实例化
 - build-sync 同步 `skills/{name}/scripts/cj/` → `src/plugins/{name}/` 参与宿主编译
 - `generated_anchors.cj` 反射锚点防 LTO 裁剪
 
 **L2 动态库加载**（阶段三，插件轨）：
+
 - 插件独立 cjpm 包编译为 `libskill_{name}.so`（`output-type = "dynamic"`）
 - `PluginDylibLoader.loadFromDylib(libPath, pluginName)` 动态加载
 - 复用 fountain `App.run()` 管线：`PackageInfo.load` → `BeanFactory.afterRegistered()` → `getList<Plugin>()`
@@ -870,26 +919,28 @@ cjpm run --skip-build --name magic.plugin.tools.pluginuninstall \
 ```
 
 **卸载流程**：
+
 1. 从 `plugins.yaml` 精确移除指定插件条目（向前回溯注释/空行，向后删除到下一个条目）
 2. 提示运行态卸载（CLI 工具不直接调用 PluginManager.deactivate，需重启宿主或使用 Agent 工具 `plugin_deactivate`）
 3. 可选删除插件目录（`--purge`，递归删除）
 
 **运行态卸载**（Agent 工具）：
+
 - `plugin_deactivate(name)` → `PluginManager.deactivate(name)`
 - 卸载后五维度清理：路由清理、事件订阅清理、注册表清理、服务注销清理、isolation 验证
 
 #### 插件系统核心组件
 
-| 组件 | 文件 | 职责 |
-|------|------|------|
-| PluginManager | `src/plugin/plugin_manager.cj` | 插件生命周期编排器（load → onLoad → onActivate → 注册 → 技能注册） |
-| PluginLoader | `src/plugin/plugin_loader.cj` | L1 反射加载器（ClassTypeInfo.get → findAnnotation → ConstructorInfo.apply） |
-| PluginDylibLoader | `src/plugin/plugin_dylib_loader.cj` | L2 动态库加载器（PackageInfo.load → BeanFactory.afterRegistered → getList<Plugin>） |
-| PluginRouteScanner | `src/plugin/plugin_route_scanner.cj` | 插件路由运行时注册器（双轨路由的插件轨） |
-| PluginEventBus | `libs/plugin-spi/src/plugin_event_bus.cj` | 插件协作事件总线（emit 广播 + waterfall 链式 + ConcurrentHashMap 并发控制） |
-| ServiceRegistry | `libs/plugin-spi/src/service_registry.cj` | 服务注册表（方案 B 完整委托 BeanFactory） |
-| PluginSyncBridge | `src/plugin/plugin_sync_bridge.cj` | 插件运行态同步桥（订阅 PluginEventBus 事件 → 回写 agent_skills 表） |
-| plugin-spi | `libs/plugin-spi/` | 插件 SPI 契约包（依赖最小化，支持独立编译为动态库） |
+| 组件                 | 文件                                        | 职责                                                                          |
+| ------------------ | ----------------------------------------- | --------------------------------------------------------------------------- |
+| PluginManager      | `src/plugin/plugin_manager.cj`            | 插件生命周期编排器（load → onLoad → onActivate → 注册 → 技能注册）                           |
+| PluginLoader       | `src/plugin/plugin_loader.cj`             | L1 反射加载器（ClassTypeInfo.get → findAnnotation → ConstructorInfo.apply）        |
+| PluginDylibLoader  | `src/plugin/plugin_dylib_loader.cj`       | L2 动态库加载器（PackageInfo.load → BeanFactory.afterRegistered → getList<Plugin>） |
+| PluginRouteScanner | `src/plugin/plugin_route_scanner.cj`      | 插件路由运行时注册器（双轨路由的插件轨）                                                        |
+| PluginEventBus     | `libs/plugin-spi/src/plugin_event_bus.cj` | 插件协作事件总线（emit 广播 + waterfall 链式 + ConcurrentHashMap 并发控制）                   |
+| ServiceRegistry    | `libs/plugin-spi/src/service_registry.cj` | 服务注册表（方案 B 完整委托 BeanFactory）                                                |
+| PluginSyncBridge   | `src/plugin/plugin_sync_bridge.cj`        | 插件运行态同步桥（订阅 PluginEventBus 事件 → 回写 agent_skills 表）                          |
+| plugin-spi         | `libs/plugin-spi/`                        | 插件 SPI 契约包（依赖最小化，支持独立编译为动态库）                                                |
 
 #### plugin-spi 抽取（PS-T017 方案 B）
 
@@ -918,6 +969,7 @@ libs/plugin-spi/
 #### 插件系统验收标准
 
 **阶段三晋级门槛达成**：
+
 - ✅ plugin-spi 抽取（方案 B + 转发模式，依赖最小化，支持独立编译为动态库）
 - ✅ L2 动态库加载原型（`PluginDylibLoader`，复用 fountain App.run() 管线）
 - ✅ pluginuninstall 工具（与 plugingen 同构，YAML 条目精确移除 + 递归删除）
@@ -948,7 +1000,8 @@ libs/plugin-spi/
 
 ### 构建发布包
 
-AgentSkills Runtime 提供了自动化打包脚本，可以从源码构建发布包。
+AgentSkills-runtime 提供了自动化打包脚本，可以从源码构建发布包。
+
 #### 构建步骤
 
 ```bash
@@ -963,11 +1016,16 @@ cjpm build
 cd skills/long-running-task && cjpm build && cd ../..
 
 # 3. 运行打包脚本（自动从 cjpm.toml 读取版本号）
+#    默认即插件轻量化瘦身：技能目录下宿主依赖 DLL 自动排除，tar.gz 体积 -26.6%。
+#    CI 上建议加 --strict-lw：若发现未登记的 DLL 即中止，避免发布缺库插件。
 cjpm run --skip-build --name magic.scripts.package_release
+
+# （可选）严格校验模式
+# cjpm run --skip-build --name magic.scripts.package_release --run-args "--strict-lw"
 ```
 
-> **提示**：进程技能的构建产物（`skills/{name}/target/release/bin/skill_{name}.exe`）
-> 与 `scripts/`、`COMPOSITION.yaml` 等技能资源会被打包到 `bin/skills/{name}/`，
+> **提示**：进程技能的构建产物（`skills/{name}/target/release/bin/skill_{name}.exe`）  
+> 与 `scripts/`、`COMPOSITION.yaml` 等技能资源会被打包到 `bin/skills/{name}/`，  
 > 详细布局见下方「内置技能的发布形态」。
 
 #### 打包脚本功能
@@ -975,7 +1033,8 @@ cjpm run --skip-build --name magic.scripts.package_release
 - **自动版本检测**：从 `cjpm.toml` 文件自动读取版本号
 - **自动平台检测**：自动检测当前操作系统和架构
 - **精简打包**：自动排除 examples、tests 等非必要模块
-- **完整依赖**：包含所有运行时所需的 DLL 文件
+- **宿主运行时依赖齐全**：顶层 `bin/` 包含所有运行时 DLL（plugin_spi / fountain / json4cj / cordis\_* …）
+- **轻量插件支持**（v0.0.31+ 默认启用）：按规则 1.5 自动排除技能二进制目录下的宿主依赖 DLL（瘦身 −26.6%）；插件独有依赖声明 `uniqueDeps` 后自动随包，或由 `[LW-AUTO]` 兜底；打包末尾输出 `[LW-VERIFY]` 汇总，CI 可加 `--strict-lw` 即止即败
 - **内置技能打包**：把含 `plugin.yaml` 的技能连同其可执行文件与自带资源打进 `bin/skills/{name}/`
 - **版本标识别**：生成 `release/VERSION`（版本号 / 平台 / 构建时间）
 
@@ -995,10 +1054,16 @@ release/
 
 ```
 release/
-├── bin/                    # 可执行文件和所有 DLL
+├── bin/                    # 可执行文件和所有宿主运行时 DLL
 │   ├── agentskills-runtime.exe  # 主入口程序
-│   ├── *.dll               # 所有依赖库
+│   ├── *.dll               # 宿主运行时依赖（plugin_spi / fountain / json4cj / cordis_* …）
 │   └── skills/             # 技能与插件融合目录（技能 = SKILL.md + plugin.yaml + 可执行文件，同住此目录；无独立 plugins/ 顶层目录）
+│       └── long-running-task/
+│           ├── plugin.yaml
+│           ├── SKILL.md
+│           ├── scripts/
+│           └── target/release/bin/
+│               └── skill_long-running-task.exe   # ← 仅 exe，宿主依赖 DLL 已被规则 1.5 排除
 ├── magic/                  # 运行时模块
 ├── commonmark4cj/          # Markdown 解析器
 ├── yaml4cj/                # YAML 解析器
@@ -1006,29 +1071,59 @@ release/
 └── .env.example            # 配置模板
 ```
 
+#### 插件轻量化（v0.0.31+，默认启用）
+
+**实测收益**：tar.gz 发布包从 675,818 KB（2026/11/3）下降到 **495,923 KB（2026/11/4）**，瘦身 **179,895 KB（−26.6% / −175.7 MB）**；技能二进制目录下宿主依赖 DLL 数量从 674/342.1 MB 降到 **DLL = 0**。
+
+**默认瘦身机制（零额外参数）**：打包脚本 `package_release` 的 `isExcludedBy` 规则 1.5 会把 `skills/{name}/target/release/bin/` 下所有 `.dll / .so / .dylib` 自动排除——这些依赖 DLL 在宿主 bin/ 里本就齐全，L3 进程轨由 `CordisHostManager` 在 spawn 时把宿主 bin/ 前置注入 PATH（REQ-LW-001），L2 动态库轨由 `PluginDylibLoader` 在宿主启动时一次调用 `SetDllDirectory` 注册（REQ-LW-002）。插件发布包因此只含 exe / 业务逻辑 DLL + SKILL.md / plugin.yaml / scripts/ 等资产，不再携带数百个宿主依赖副本。
+
+**独有依赖（宿主没有的 DLL）处理**（REQ-LW-005 / REQ-LW-007）：插件如果依赖宿主 bin/ 不提供的仓颉包，打包时按三条路径处理：
+
+| 来源                                              | 行为                                                 | 日志标记                           |
+| ----------------------------------------------- | -------------------------------------------------- | ------------------------------ |
+| `plugin.yaml` 声明 `uniqueDeps: ["my_sdk"]` 且宿主已有 | 不随包                                                | `[LW-OK]`                      |
+| `plugin.yaml` 声明但宿主没有                           | 从 `libs/{dep}` 或 `{dep}@org` 的构建产物取 DLL，写到该技能的两处副本 | `[LW-COPY]`                    |
+| 未声明但插件构建产物里宿主没有的 DLL（自动兜底）                      | 同样随包，避免发布缺库包                                       | `[LW-AUTO]` + `[LW-HINT]` 提示补登 |
+
+> **唯一性保护**：宿主 bin/ 自身 DLL 会被 `collectHostProvidedDlls` 计入（它同时扫描 `target/release/bin` 与 `target/release/<dep>/`，避免 PS-SKILLS 早于 PS-T029 执行时把 cordis 系依赖误判为独有）。
+
+**严格校验开关**：
+
+```bash
+# 默认：校验失败只告警，打包仍完成
+cjpm run --skip-build --name magic.scripts.package_release
+
+# 严格模式：发现未登记 DLL 即中止打包（适合 CI）
+cjpm run --skip-build --name magic.scripts.package_release --run-args "--strict-lw"
+```
+
+打包末尾会输出 `[LW-VERIFY] 汇总: 插件二进制 N 个, 随包独有DLL M 个, 二进制总体积 X MB` 与 `结果: PASSED / FAILED`。
+
+**向后兼容**：没有 `uniqueDeps` 字段的旧 `plugin.yaml` 全部走自动兜底路径，打包不报错；`plugingen` 模板已在 header 区（保护区外）输出 `uniqueDeps: []` 占位，重新生成不会覆盖开发者填的值。完整工程文档见 `specs/plugin-lightweight/`。
+
 #### 内置技能与插件的发布形态（技能-插件融合）
 
 本项目采用**技能-插件融合机制**（`specs/plugin-system` 的 REQ-PS-007 技能+插件融合 / REQ-PS-016 去中心化自动发现）：一个插件 = `SKILL.md`（AI 行为）+ `plugin.yaml`（确定性能力清单与配置）+ 可执行文件，**三者同住在 `skills/{name}/` 目录**；运行时经 `PluginDiscoveryService` **扫描 `skills/` 自动发现 `plugin.yaml`**，**不存在独立的 `plugins/` 顶层目录**。
 
 因此发布包内**只有 `bin/skills/{name}/`**，按形态分两类打包：
 
-| 技能/插件形态 | 判定依据 | 发布包落点 | 内容 |
-|---|---|---|---|
+| 技能/插件形态         | 判定依据                              | 发布包落点                | 内容                                                                                                                                                   |
+| --------------- | --------------------------------- | -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **进程隔离轨插件**（L3） | 含 `plugin.yaml` 且 `mode: process` | `bin/skills/{name}/` | `plugin.yaml` + `SKILL.md`；编译产物 `target/release/bin/skill_{name}.exe`；**技能自带资源**（`scripts/` 降级脚本、`COMPOSITION.yaml`、`DATA_CONTRACT.yaml`、`OPS.md` 等） |
-| 纯 SKILL.md 技能 | 只有 `SKILL.md`（无 `plugin.yaml`） | `bin/skills/{name}/` | `SKILL.md` + 技能资产 |
+| 纯 SKILL.md 技能   | 只有 `SKILL.md`（无 `plugin.yaml`）    | `bin/skills/{name}/` | `SKILL.md` + 技能资产                                                                                                                                    |
 
 > ⚠️ **历史遗留：`bin/plugins/` 是错误产物，必须移除**。早期打包脚本（`src/scripts/package_release/main.cj` 的 PS-T016 段落）曾把 `skills/{name}/` 里的 `plugin.yaml`+`SKILL.md` 又抄一份到 `bin/plugins/{name}/` 并写一份 `plugin_manifest.json`。它与 `bin/skills/{name}/` 内容重叠、**运行时从不读取**，违反融合机制。该段落已废弃，新版本发布包不应再出现 `bin/plugins/` 目录（对应清理任务与布局约束见 `specs/PcClientInstallProvisioning` 与 `specs/RuntimeNativeInstaller`）。
 
-关键点：**进程插件的 Python 脚本和编排文件与 exe 同根**（都在 `bin/skills/{name}/`）。
-例如 `long-running-task` 的 D 层降级后端（`cli_execute` / `llm` / `template`）依赖
-`scripts/` 下的 Python 脚本，`LrtScriptRunner` 按 `<技能根>/scripts` 解析，
+关键点：**进程插件的 Python 脚本和编排文件与 exe 同根**（都在 `bin/skills/{name}/`）。  
+例如 `long-running-task` 的 D 层降级后端（`cli_execute` / `llm` / `template`）依赖  
+`scripts/` 下的 Python 脚本，`LrtScriptRunner` 按 `<技能根>/scripts` 解析，  
 脚本再用相对路径读写 `output/xxx` —— 少了这一层，插件进程能起来但跑不出结果。
 
-插件可执行文件的定位规则：`plugin.yaml` 的 `command` 是**相对宿主工作目录**的路径
-（宿主按 `${cwd}/${command}` 解析，见 `CordisHostManager.resolvePluginCommand`），
-所以应写成 `./skills/{name}/target/release/bin/skill_{name}.exe`。
-写成相对插件目录的短路径（`./target/release/bin/...`）时，宿主会兜底再探一次
-`skills/{name}/` 前缀并打 `plugin_command_relative_fallback` 警告；
+插件可执行文件的定位规则：`plugin.yaml` 的 `command` 是**相对宿主工作目录**的路径  
+（宿主按 `${cwd}/${command}` 解析，见 `CordisHostManager.resolvePluginCommand`），  
+所以应写成 `./skills/{name}/target/release/bin/skill_{name}.exe`。  
+写成相对插件目录的短路径（`./target/release/bin/...`）时，宿主会兜底再探一次  
+`skills/{name}/` 前缀并打 `plugin_command_relative_fallback` 警告；  
 发布脚本静态校验（用例 `17.7-plugin-command-01`）会对短路径直接失败。
 
 #### 使用发布包
@@ -1046,10 +1141,10 @@ cd bin
 ./agentskills-runtime.exe 8080
 ```
 
-> **注意**：必须在 `bin/` 目录下启动（而不是解压后的 `release/` 根目录）。
-> 插件根目录 `pluginsRoot` 默认为 `./plugins`（相对当前工作目录），
-> 在 `release/` 下执行会找不到 `release/plugins/`，导致所有插件不被加载。
-> 进程插件的 `command` 同样按 `${cwd}/${command}` 解析，只有在 `bin/` 下
+> **注意**：必须在 `bin/` 目录下启动（而不是解压后的 `release/` 根目录）。  
+> 插件根目录 `pluginsRoot` 默认为 `./plugins`（相对当前工作目录），  
+> 在 `release/` 下执行会找不到 `release/plugins/`，导致所有插件不被加载。  
+> 进程插件的 `command` 同样按 `${cwd}/${command}` 解析，只有在 `bin/` 下  
 > 才能正确命中 `bin/skills/{name}/target/release/bin/skill_{name}.exe`。
 
 ### 版本发布流程
@@ -1060,16 +1155,21 @@ cd bin
 4. 上传发布包到 GitHub Releases 或 AtomGit Releases
 
 > **注意**: 从 v0.0.21 版本开始，`cjpm build` 完成后会自动执行打包脚本，生成的发布包位于 `target/release` 目录。
-> 
-> 手动打包命令仍然可用（可选）：
+>
+> 手动打包命令仍然可用（可选，已编译过则加 `--skip-build` 跳过重复编译）：
+>
 > ```bash
-> cjpm run --name magic.scripts.package_release
+> cjpm run --skip-build --name magic.scripts.package_release
+> # CI 严格校验（发现未登记 DLL 即中止）：
+> # cjpm run --skip-build --name magic.scripts.package_release --run-args "--strict-lw"
 > ```
 
 ### API 端点
+
 启动 API 服务后，以下端点将可用（所有 API 使用 `/api/v1/uctoo` 前缀）：
 
 #### 技能管理 API
+
 - **GET /api/v1/uctoo/agent_skills** - 获取可用技能列表
 - **GET /api/v1/uctoo/agent_skills/:id** - 获取特定技能的详细信息
 - **POST /api/v1/uctoo/skills/install** - 安装新技能
@@ -1079,6 +1179,7 @@ cd bin
 - **POST /api/v1/uctoo/skills/search** - 搜索技能
 
 #### 其他 API
+
 - **GET /api/v1/uctoo/health** - 健康检查端点
 - **GET /api/v1/uctoo/mcp/stream** - MCP 服务器流式接口
 - **WS /api/v1/uctoo/ws/chat** - WebSocket 聊天接口（支持 AI 对话和技能执行）
@@ -1088,6 +1189,7 @@ cd bin
 WebSocket 端点 `/ws/chat` 提供实时 AI 对话和技能执行功能：
 
 #### 连接地址
+
 ```
 ws://127.0.0.1:8080/api/v1/uctoo/ws/chat
 ```
@@ -1095,6 +1197,7 @@ ws://127.0.0.1:8080/api/v1/uctoo/ws/chat
 #### 消息格式
 
 **发送聊天消息：**
+
 ```json
 {
   "type": "chat",
@@ -1103,6 +1206,7 @@ ws://127.0.0.1:8080/api/v1/uctoo/ws/chat
 ```
 
 **执行技能：**
+
 ```json
 {
   "type": "execute_skill",
@@ -1115,6 +1219,7 @@ ws://127.0.0.1:8080/api/v1/uctoo/ws/chat
 ```
 
 **获取技能列表：**
+
 ```json
 {
   "type": "list_skills"
@@ -1122,6 +1227,7 @@ ws://127.0.0.1:8080/api/v1/uctoo/ws/chat
 ```
 
 **心跳检测：**
+
 ```json
 {
   "type": "ping"
@@ -1185,7 +1291,7 @@ public class HelloWorldSkill {
 
 创建一个 `SKILL.md` 文件：
 
-```markdown
+````markdown
 ---
 name: example-skill
 description: 演示 SKILL.md 格式的示例技能
@@ -1211,8 +1317,9 @@ metadata:
 **示例：**
 ```bash
 skill run example-skill:greet name=Alice
-```
-```
+````
+
+````
 
 ### 渐进式技能加载
 
@@ -1221,7 +1328,7 @@ let skillDir = "path/to/skill/directory"
 let loader = ProgressiveSkillLoader(skillBaseDirectory: skillDir)
 let skillManager = CompositeSkillToolManager()
 let skills = loader.loadSkillsToManager(skillManager)
-```
+````
 
 ## 应用案例
 
@@ -1230,15 +1337,18 @@ let skills = loader.loadSkillsToManager(skillManager)
 **uctoo-api-skill** 是一个完整的后端 API 集成技能示例，展示了如何通过自然语言查询数据库。
 
 #### 功能特点
+
 - **自然语言转 API 调用**：用户可以用自然语言描述查询需求，技能自动转换为 API 调用
 - **多数据库支持**：配合 uctoo backend 项目，支持连接多种类型数据库（MySQL、PostgreSQL、MongoDB 等）
 - **任意数据库结构**：无需预先定义表结构，支持任意数据库结构的查询
 - **通用查询能力**：支持用户管理、产品管理、订单管理、登录认证等功能
 
 #### 使用示例
+
 用户输入：*"请查询最近一周注册的用户列表"*
 
 技能自动执行：
+
 1. 分析用户意图（查询用户）
 2. 确定时间范围（最近一周）
 3. 构造 API 请求：`GET /api/uctoo/entity/10/0?filter={"created_at":{"gte":"2024-01-01"}}&sort=-created_at`
@@ -1247,11 +1357,12 @@ let skills = loader.loadSkillsToManager(skillManager)
 > **API 规范说明**：uctoo 遵循 RESTFul 风格 API，查询接口格式为 `/api/{database}/{table}/{limit}/{page}`，支持 Prisma ORM 的 where 条件查询（filter 参数）和 orderBy 排序（sort 参数，负号表示降序）。详见 [uctoo API 设计规范](https://gitee.com/uctoo/uctoo/blob/master/apps/uctoo-backend/docs/uctooAPI%E8%AE%BE%E8%AE%A1%E8%A7%84%E8%8C%83.md)。
 
 #### 技术实现
+
 - 使用内置的 `http_request` 工具发起 HTTP 请求
 - 自动 Token 管理机制，无需手动处理认证
 - 支持完整的 CRUD 操作
 
-查看完整示例：[src/examples/uctoo_api_skill](src/examples/uctoo_api_skill)
+查看完整示例：[src/examples/uctoo\_api\_skill](src/examples/uctoo_api_skill)
 
 ### 🚀 无需仓颉编程语言 - JavaScript SDK 快速集成
 
@@ -1260,11 +1371,13 @@ let skills = loader.loadSkillsToManager(skillManager)
 #### 集成步骤
 
 **1. 安装 JavaScript SDK**
+
 ```bash
 npm install @opencangjie/skills
 ```
 
 **2. 安装运行时二进制发布版**
+
 ```bash
 # 自动下载并安装 AgentSkills 运行时
 npx skills install-runtime
@@ -1273,8 +1386,9 @@ npx skills install-runtime
 npx skills install-runtime --runtime-version 0.0.16
 ```
 
-**3. 配置 AI 模型**
+**3. 配置 AI 模型**  
 编辑运行时目录中的 `.env` 文件：
+
 - **Windows**: `%USERPROFILE%\.agentskills-runtime\release\.env`
 - **macOS/Linux**: `~/.agentskills-runtime/release/.env`
 
@@ -1286,11 +1400,13 @@ DEEPSEEK_API_KEY=your_deepseek_api_key_here
 ```
 
 **4. 启动运行时**
+
 ```bash
 npx skills start
 ```
 
 **5. 安装并执行技能**
+
 ```bash
 # 查找技能
 npx skills find database
@@ -1303,6 +1419,7 @@ npx skills run my-database-skill -p '{"query": "查询用户信息"}'
 ```
 
 #### 编程 API 使用
+
 ```typescript
 import { createClient } from '@opencangjie/skills';
 
@@ -1322,16 +1439,18 @@ console.log(result.output);
 ```
 
 #### 优势
+
 - **渐进式 AI 能力**：在原有项目中渐进式实现 "+AI" 能力
 - **零学习成本**：无需学习仓颉编程语言
 - **快速集成**：几行代码即可集成 AI 技能
 - **跨平台支持**：支持 Windows、macOS、Linux
 
-查看完整 SDK 文档：[sdk/javascript/README_cn.md](sdk/javascript/README_cn.md)
+查看完整 SDK 文档：[sdk/javascript/README\_cn.md](sdk/javascript/README_cn.md)
 
 ### 多语言 SDK 使用示例
 
 #### JavaScript/TypeScript 示例
+
 ```javascript
 import { AgentSkillsRuntime } from '@agentskills/runtime';
 
@@ -1351,6 +1470,7 @@ console.log('执行结果:', result);
 ```
 
 #### Python 示例
+
 ```python
 from agentskills import Runtime
 
@@ -1370,6 +1490,7 @@ print(f"执行结果: {result}")
 ```
 
 #### Java 示例
+
 ```java
 import com.agentskills.Runtime;
 import com.agentskills.SkillResult;
@@ -1464,12 +1585,15 @@ apps/agentskills-runtime/
 ## 依赖关系
 
 此实现利用了仓颉生态系统中的现有库：
+
 - `yaml4cj`：用于解析 SKILL.md 文件中的 YAML 前置元数据
 - `commonmark4cj`：用于根据 CommonMark 规范处理 SKILL.md 文件中的 markdown 内容
 - `stdx`：用于各种实用函数
 
 ### 多语言 SDK 依赖
+
 各语言 SDK 依赖相应的生态系统：
+
 - **JavaScript**: npm 包管理器，依赖主流 AI 库如 langchain、openai-api
 - **Python**: pip 包管理器，依赖 numpy、scikit-learn、transformers 等
 - **Java**: Maven/Gradle，依赖 Spring Boot、Apache HttpComponents
@@ -1493,6 +1617,7 @@ let result = skill.execute(params)
 ```
 
 ### 技能开发示例
+
 ```cangjie
 import magic.agentskills.runtime
 import magic.agentskills.skill.domain.models.skill_manifest
@@ -1521,6 +1646,7 @@ let skill_result = runtime.execute(manifest, {})
 - [开发指南](docs/skill-development.md)
 
 ### 规范驱动开发文档
+
 - [AgentSkills 标准规范](specs/003-agentskills-enhancement/spec.md)
 - [数据模型定义](specs/003-agentskills-enhancement/data-model.md)
 - [实现计划](specs/003-agentskills-enhancement/plan.md)
@@ -1532,6 +1658,7 @@ let skill_result = runtime.execute(manifest, {})
 请参阅文档中的贡献指南。
 
 ### 贡献方式
+
 1. **代码贡献**: 提交 Pull Request 改进代码
 2. **文档完善**: 帮助完善技术文档和使用指南
 3. **问题反馈**: 报告 Bug 或提出功能建议
@@ -1541,6 +1668,7 @@ let skill_result = runtime.execute(manifest, {})
 7. **生态系统集成**: 集成主流开发工具和平台
 
 ### 开发流程
+
 ```bash
 # Fork 项目
 # 创建功能分支
@@ -1572,12 +1700,10 @@ git push origin feature/your-feature
    - 自动扫描配置目录中的技能文件
    - 解析 SKILL.md 文件的 YAML 前置元数据
    - 验证技能格式和依赖关系
-
 2. **安全执行环境**
    - WASM 沙箱提供隔离执行环境
    - 基于能力的权限控制系统
    - 资源使用监控和限制
-
 3. **技能执行与编排**
    - 动态参数解析和验证
    - 技能间依赖关系管理
@@ -1598,9 +1724,9 @@ git push origin feature/your-feature
 
 ## 联系方式
 
-- 项目主页: https://atomgit.com/uctoo/agentskills-runtime
-- 问题反馈: https://atomgit.com/uctoo/agentskills-runtime/issues
-- 邮件联系: contact@uctoo.com
+- 项目主页: <https://atomgit.com/uctoo/agentskills-runtime>
+- 问题反馈: <https://atomgit.com/uctoo/agentskills-runtime/issues>
+- 邮件联系: <contact@uctoo.com>
 - 微信交流群: 请通过项目主页获取入群二维码
 
 ## 致谢
@@ -1608,32 +1734,35 @@ git push origin feature/your-feature
 感谢以下开源项目和社区的支持：
 
 ### 技术标准
+
 - [AgentSkills 开放标准](https://github.com/agentskills/agentskills)
 - [MCP (Model Context Protocol)](https://modelcontextprotocol.io/)
 
 ### 编程语言
+
 - [仓颉编程语言](https://cangjie-lang.cn/)
 - [WebAssembly](https://webassembly.org/)
 
-
 ### 开源工具
+
 - [UCToo](https://gitee.com/uctoo/uctoo)
 - [CangjieMagic](https://gitcode.com/Cangjie-TPC/CangjieMagic)
 - [Fountain](https://gitcode.com/Cangjie-SIG/fountain)
 - 各种优秀的开源库和工具
 
 ### 参考资料
+
 - [只需免费AI就能用仓颉开发强大Agent](https://mp.weixin.qq.com/s/jcUVuj7bLs9DaHLhol4-Hg)
 - [深度解析agent skill标准](https://mp.weixin.qq.com/s/qFae5uqJsOAEkn1LN12tuA)
 
 ### 捐赠人
 
-<p>
-  <img src="public/logo/CCF2023logo.png" alt="CCF 2023 Logo" width="220" />
-  &nbsp;&nbsp;
-  <img src="public/logo/guanghualogo.png" alt="Guanghua Logo" width="220" />
+<p>  
+  <img src="public/logo/CCF2023logo.png" alt="CCF 2023 Logo" width="220" />  
+  \&nbsp;\&nbsp;  
+  <img src="public/logo/guanghualogo.png" alt="Guanghua Logo" width="220" />  
 </p>
 
 ---
-**AgentSkills Runtime - 让 AI 开发更简单、更安全、更快捷！**
 
+**AgentSkills-runtime - 让 AI 开发更简单、更安全、更快捷！**

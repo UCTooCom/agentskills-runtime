@@ -97,6 +97,12 @@ public class UctooSessionService {
             if (entity.creator.isSome()) {
                 existingEntity.creator = entity.creator
             }
+            if (entity.delegationId.isSome()) {
+                existingEntity.delegationId = entity.delegationId
+            }
+            if (entity.instanceId.isSome()) {
+                existingEntity.instanceId = entity.instanceId
+            }
 
             
             // 设置更新时间和ID

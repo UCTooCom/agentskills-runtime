@@ -11,6 +11,7 @@ import f_orm.*
 import f_orm.macros.*
 import f_orm.sql.{Pagination, SqlPartial}
 import magic.app.models.uctoo.OperateLogPO
+import magic.log.LogUtils
 
 /**
  * OperateLogDAO - operate_log数据访问接口
@@ -46,7 +47,10 @@ public interface OperateLogDAO <: RootDAO {
                 creator,
                 created_at,
                 updated_at,
-                deleted_at
+                deleted_at,
+                agent_instance_id,
+                delegation_id,
+                actor_type
             ) values(
 ${arg(entity.module)},
                 ${arg(entity.operate)},
@@ -57,7 +61,10 @@ ${arg(entity.module)},
                 ${arg(entity.creator)},
                 ${arg(entity.createdAt)},
                 ${arg(entity.updatedAt)},
-                ${arg(entity.deletedAt)}
+                ${arg(entity.deletedAt)},
+                ${arg(entity.agentInstanceId)},
+                ${arg(entity.delegationId)},
+                ${arg(entity.actorType)}
             )
             returning id
         ''').singleFirst<String>() ?? ""
@@ -72,7 +79,7 @@ ${arg(entity.module)},
      */
     func findOperateLogById(id: String): Option<OperateLogPO> {
         executor.setSql('''
-            select * from operate_log where id = ${arg(id)}
+            select id, module, operate, route, params, ip, method, creator, created_at, updated_at, deleted_at, agent_instance_id, delegation_id, actor_type from operate_log where id = ${arg(id)}
         ''').first<OperateLogPO>()
     }
 
@@ -94,6 +101,9 @@ ${arg(entity.module)},
                 method = ${arg(entity.method)},
                 creator = ${arg(entity.creator)},
                 deleted_at = ${arg(entity.deletedAt)},
+                agent_instance_id = ${arg(entity.agentInstanceId)},
+                delegation_id = ${arg(entity.delegationId)},
+                actor_type = ${arg(entity.actorType)},
                 updated_at = ${arg(DateTime.now())}
             where id = ${arg(entity.id)}
         ''').update
@@ -144,7 +154,7 @@ ${arg(entity.module)},
      */
     func findAllOperateLogPage(page: Int64, size: Int64): Pagination<OperateLogPO> {
         executor.page<OperateLogPO>('''
-            select * from operate_log order by created_at desc
+            select id, module, operate, route, params, ip, method, creator, created_at, updated_at, deleted_at, agent_instance_id, delegation_id, actor_type from operate_log order by created_at desc
         ''', size, page: page)
     }
 
@@ -157,7 +167,7 @@ ${arg(entity.module)},
      */
     func findOperateLogByCreatorPage(creator: String, page: Int64, size: Int64): Pagination<OperateLogPO> {
         executor.page<OperateLogPO>('''
-            select * from operate_log where creator = ${arg(creator)} order by created_at desc
+            select id, module, operate, route, params, ip, method, creator, created_at, updated_at, deleted_at, agent_instance_id, delegation_id, actor_type from operate_log where creator = ${arg(creator)} order by created_at desc
         ''', size, page: page)
     }
 
@@ -167,7 +177,7 @@ ${arg(entity.module)},
      */
     func listAllOperateLog(): ArrayList<OperateLogPO> {
         executor.setSql('''
-            select * from operate_log order by created_at desc
+            select id, module, operate, route, params, ip, method, creator, created_at, updated_at, deleted_at, agent_instance_id, delegation_id, actor_type from operate_log order by created_at desc
         ''').list<OperateLogPO>()
     }
 
@@ -177,8 +187,11 @@ ${arg(entity.module)},
      * @return operate_log列表
      */
     func findOperateLogByIds(ids: ArrayList<String>): ArrayList<OperateLogPO> {
+        if (ids.isEmpty()) {
+            return ArrayList<OperateLogPO>()
+        }
         executor.setSql('''
-            select * from operate_log where id ${IN(ids)}
+            select id, module, operate, route, params, ip, method, creator, created_at, updated_at, deleted_at, agent_instance_id, delegation_id, actor_type from operate_log where id ${IN(ids)}
         ''').list<OperateLogPO>()
     }
 
@@ -217,7 +230,7 @@ ${arg(entity.module)},
      */
     func findOperateLogByFilterPage(link: ?String, description: ?String, deletedAt: ?String, page: Int64, size: Int64): Pagination<OperateLogPO> {
         let sql = StringBuilder()
-        sql.append("select * from operate_log where 1=1")
+        sql.append("select id, module, operate, route, params, ip, method, creator, created_at, updated_at, deleted_at, agent_instance_id, delegation_id, actor_type from operate_log where 1=1")
 
         if (let Some(linkVal) <- link) {
             if (linkVal != "") {
@@ -290,7 +303,7 @@ ${arg(entity.module)},
      */
     func findOperateLogByDynamicCondition(whereClause: String, orderByClause: String, page: Int64, size: Int64): Pagination<OperateLogPO> {
         let sql = StringBuilder()
-        sql.append("select * from operate_log")
+        sql.append("select id, module, operate, route, params, ip, method, creator, created_at, updated_at, deleted_at, agent_instance_id, delegation_id, actor_type from operate_log")
 
         if (!whereClause.isEmpty()) {
             sql.append(" where ${whereClause}")

@@ -13,7 +13,7 @@
 
 ## **1.1 核心职责**
 
-本参赛作品《智能投研助理》是运行在 AgentSkills Runtime 上的一个金融行业 Agent 技能（Skill），实现赛题要求的"**自动抓取、清洗、提取，输出每日投资简报**"全流程最佳实践 SOP：
+本参赛作品《智能投研助理》是运行在 AgentSkills-runtime 上的一个金融行业 Agent 技能（Skill），实现赛题要求的"**自动抓取、清洗、提取，输出每日投资简报**"全流程最佳实践 SOP：
 
 1. **自动抓取**：通过 runtime 内置网络工具（web_fetch / http_request / firecrawl）和 scripts 脚本，从公开合规数据源抓取目标公司（行情、公告、新闻、宏观）多源数据
 2. **数据清洗**：去重、格式统一、无效数据剔除，产出结构化清洗数据
@@ -56,7 +56,7 @@
 
 | 产品能力 | 复用方式 |
 |---------|---------|
-| AgentSkills Runtime | 技能运行环境、内置工具（web_fetch/http_request/firecrawl/cli_execute） |
+| AgentSkills-runtime | 技能运行环境、内置工具（web_fetch/http_request/firecrawl/cli_execute） |
 | 大模型服务 | 昇腾 API（AtomGit），通过 `.env` 配置切换 |
 | company / tasks 表 + aibuilder | 研报呈现模块 |
 | RBAC 权限体系 + 审计日志 | 安全合规 |
@@ -107,7 +107,7 @@
 
 ## **4.2 外部系统**
 
-- **AgentSkills Runtime**：技能运行环境，提供内置工具与大模型调用
+- **AgentSkills-runtime**：技能运行环境，提供内置工具与大模型调用
 - **昇腾 API（AtomGit）**：大模型算力底座
 - **PostgreSQL**：company / tasks 表存储
 - **公开数据源**：行情接口、公告、新闻（合规抓取）

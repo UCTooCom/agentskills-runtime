@@ -10,6 +10,7 @@
 | 文档 | 内容 |
 |---|---|
 | `problem-analysis.md` | 问题分析：现状证据（硬编码点 / 重启成因）、痛点分级、与框架设计哲学的冲突、约束 |
+| `problem-analysis-20261128-channel-status-misleading.md` | 问题分析：聊天框通道绿灯把配置态 `status=enabled` 误显示为运行可用态；复核 `health` 数据与 UMI 通路后的简化方案——后端写准 health、catalog 原字段出口、前端按需读取，不新增状态映射 |
 | `research.md` | 业界方案调研与差异化定位：LiteLLM / OpenRouter / OpenWebUI / Claude Code / deepseek-harness 等 |
 | `spec.md` | 需求规格 REQ-DMC-001~021（功能 / 非功能 / 安全 / 兼容性 / 用户端聊天框通道切换器） |
 | `design.md` | 架构设计：注册表、双模适配器、热生效链路、L3 插件轨、数据模型、API（含用户面 catalog）、前端（含聊天框切换器 §9.1）、迁移 |

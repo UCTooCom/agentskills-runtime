@@ -11,6 +11,7 @@ import magic.app.services.uctoo.AgentTasksService
 import magic.app.models.uctoo.AgentTasksPO
 import magic.app.core.response.APIResult
 import magic.core.agent.{AgentRequest, AgentResponse, AgentResponseStatus}
+import magic.model.channel.ChannelService
 import magic.core.message.{Message, Conversation}
 import std.time.DateTime
 import std.core.Duration
@@ -84,6 +85,10 @@ public class AgentExecutionExecutor <: CrontabExecutor {
     }
 
     private func runInternal(context: CrontabExecutionContext, agentId: String, startTime: DateTime): ExecutionResult {
+        // T042-E-④：失败回写用的通道 code。
+        // agent 要加载成功才知道它用的是哪个通道，而 agent 声明在下面的 `if` 块内
+        // （catch 作用域看不到 try 块内的局部变量），故先在此声明、块内赋值。
+        var failureChannelCode = ""
         try {
             let agentResult = DbSerialLock.withLock({ => bridge.loadFromDatabase(agentId) })
             if (!agentResult.success) {
@@ -93,6 +98,8 @@ public class AgentExecutionExecutor <: CrontabExecutor {
             }
 
             if (let Some(agent) <- agentResult.data) {
+                // T042-E-④：确定本任务用的通道 code，供失败回写使用
+                failureChannelCode = ChannelService.shared().channelCodeOf(Some(agent.model))
                 // v12（2026-10-02 事故修复）：question 必须从 parameters 这个 JSON 串里取 `question` 字段。
                 //
                 // 原实现 `if (parameters.size > 2) { parameters } else { "" }` 有两个坑：
@@ -161,6 +168,11 @@ public class AgentExecutionExecutor <: CrontabExecutor {
 
                     if (response.status == AgentResponseStatus.Failed) {
                         LogUtils.error("AgentExecutionExecutor", "Agent任务执行失败: agentId=${agentId}")
+                        // T042-E-④：后台任务遇大模型返回失败 ⇒ 回写通道健康。
+                        // 【为什么要回写】探活周期已降到 1 小时（只作兜底）；
+                        // 后台任务真的把请求打到了这个通道上并失败了，
+                        // 这是最硬的失败证据 —— 比周期探活的推测准得多。
+                        ChannelService.shared().reportFailure(failureChannelCode, response.content)
                         updateTaskStatus(context.crontabId, agentId, Some(3), Some(response.content), Some("Agent执行返回失败状态"))
                         return ExecutionResult.failureResult("Agent执行失败: ${agentId}", calcDuration(startTime), -1)
                     }
@@ -195,6 +207,9 @@ public class AgentExecutionExecutor <: CrontabExecutor {
         } catch (e: Exception) {
             let duration = calcDuration(startTime)
             LogUtils.error("AgentExecutionExecutor", "Agent任务执行异常: agentId=${agentId}, error=${e.message}")
+            // T042-E-④：异常路径同样回写通道健康。
+            // agent 尚未加载成功时 failureChannelCode 为空串，reportFailure 会直接跳过。
+            ChannelService.shared().reportFailure(failureChannelCode, e.message)
             updateTaskStatus(context.crontabId, agentId, Some(3), None, Some(e.message))
             return ExecutionResult.failureResult(e.message, duration, -1)
         }

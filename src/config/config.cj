@@ -29,12 +29,22 @@ public struct EnvWrapper {
      * Load the environment variables from a .env file.
      * .env 文件中的值会覆盖已存在的系统环境变量，
      * 确保 .env 文件是配置的最终权威来源。
+     *
+     * ## 返回串口径（K11：日志明文次数=0）
+     *
+     * 返回串**只含键名与计数，绝不含值**。
+     * 此前实现把 `[ENV Set] ${key}=${value}` 拼进返回串，
+     * 而该返回串会被 CLI 打进日志（`skill_cli.cj:32`）——
+     * 于是 `.env` 里每一把密钥都会随日志落盘。
+     * 现在只记「哪些键被加载了」与「一共加载了几个」，
+     * 值本身只存在于进程环境变量中，不进任何日志。
      */
     public func load(path: Path): String {
         if (!exists(path)) {
             return "${path} does not exist"
         }
         let strBuilder = StringBuilder()
+        var loadedCount = 0
         try {
             let content = String.fromUtf8(File.readFrom(path))
             // A simple regex to match key-value pairs in the .env file
@@ -51,12 +61,15 @@ public struct EnvWrapper {
                     }
                     // .env 文件值始终覆盖系统环境变量
                     setEnv(key, value)
-                    strBuilder.append("[ENV Set] ${key}=${value}\n")
+                    // ⚠️ 只记键名，不记值（K11：日志明文次数=0）
+                    strBuilder.append("[ENV Set] ${key}\n")
+                    loadedCount++
                 }
             }
         } catch (e: Exception) {
             strBuilder.append("Failed to read .env file")
         }
+        strBuilder.append("Loaded ${loadedCount} env vars from ${path}")
         return strBuilder.toString()
     }
 }
@@ -212,6 +225,113 @@ public class Config {
     public static var toolResultCompactThreshold = 1500
 
     /**
+     * 单次工具调用的最长执行秒数（L2 超时降级，2026-11-28；2026-11-29 改为分档）。
+     *
+     * 背景：cli_execute 的 psql / file_search 扫描大文件等工具一旦同步阻塞，
+     * invokeTool 不返回 → agent.chat() 挂起 → 整个 LRT 首回合静默卡死。
+     * 本配置用于 AgentTask.doInvokeTool 的 spawn+Future 超时兜底：超时即降级返回
+     * isError=true 的 ToolResponse，让 ReAct 循环能继续推进。
+     *
+     * 分档（与既有三档步数预算 normal / chat / lrt 同构，见 normalReactSteps /
+     * chatReactSteps / longRunningTaskSteps）：
+     * - normal（默认）：子 agent / 内部执行，工具以秒级为主；
+     * - chat：WebMCP 聊天主入口，面向人，单次工具调用可以更久；
+     * - lrt：长程任务回合，回合内可能跑构建 / 测试这类长命令。
+     *
+     * 与「工具自身 timeout」的关系：**取较大者**。工具自己声明的截止时间
+     * （cli_execute 的 timeout 参数，单位秒）若比本档上限更长，以工具自身为准——
+     * L2 只兜「永远不返回」的死锁，不该抢工具的截止权，把本该跑完的合法长任务砍掉。
+     * 最终值仍受硬上限 toolInvokeTimeoutMax 约束（防止模型随意传 timeout=99999）。
+     *
+     * 环境变量可覆盖：
+     * - TOOL_INVOKE_TIMEOUT（normal 档）
+     * - TOOL_INVOKE_TIMEOUT_CHAT（chat 档）
+     * - TOOL_INVOKE_TIMEOUT_LRT（lrt 档）
+     * - TOOL_INVOKE_TIMEOUT_MAX（硬上限，任何档位都不得超过）
+     * - TOOL_INVOKE_TIMEOUT_GRACE（工具自身 timeout 之外的宽限秒数）
+     */
+    public static var toolInvokeTimeout = Config.parseIntEnv("TOOL_INVOKE_TIMEOUT", 120)
+    public static var toolInvokeTimeoutChat = Config.parseIntEnv("TOOL_INVOKE_TIMEOUT_CHAT", 300)
+    public static var toolInvokeTimeoutLrt = Config.parseIntEnv("TOOL_INVOKE_TIMEOUT_LRT", 600)
+    public static var toolInvokeTimeoutMax = Config.parseIntEnv("TOOL_INVOKE_TIMEOUT_MAX", 1800)
+    public static var toolInvokeTimeoutGrace = Config.parseIntEnv("TOOL_INVOKE_TIMEOUT_GRACE", 30)
+
+    /**
+     * 按执行档位取工具调用超时上限（秒）。
+     *
+     * @param tier "normal" / "chat" / "lrt"；未知值按 normal 处理。
+     */
+    public static func toolInvokeTimeoutFor(tier: String): Int64 {
+        match (tier) {
+            case "chat" => Config.toolInvokeTimeoutChat
+            case "lrt" => Config.toolInvokeTimeoutLrt
+            case _ => Config.toolInvokeTimeout
+        }
+    }
+
+    // ==================== 大模型通道探活（dynamic-model-channel T042） ====================
+
+    /**
+     * 周期健康探活的间隔（秒）。
+     *
+     * 【为什么从 60 降到 3600】原实现在 `main.cj` 里硬编码 `sleep(Duration.second * 60)`，
+     * 对每个通道每分钟探一次。实测代价（21 通道）：日均 30,240 次 `UPDATE llm_channel`、
+     * 2,880 次真实大模型 HTTP 请求、2,880 行 `llm_channel_health`、27,360 行 WARN 日志，
+     * 探活一度占 runtime 日志 15.3% 字节 / 16.7% 行数。
+     *
+     * 降频后**探活不再是健康状态的主来源**，主来源改为事件驱动（设 key / 启动 /
+     * 聊天失败 / 后台任务失败，见 T042-E），周期探活只作低频兜底 —— 防止
+     * 「通道已挂但暂时没人用」时状态一直停在绿灯，直到用户下次用它才炸。
+     *
+     * 环境变量可覆盖：
+     * - CHANNEL_PROBE_INTERVAL_SEC（周期秒数，默认 3600 = 1 小时）
+     */
+    public static var channelProbeInterval = Config.parseIntEnv("CHANNEL_PROBE_INTERVAL_SEC", 3600)
+
+    /**
+     * 连续/累计失败达到该次数即把通道置为 degraded（从 catalog 摘除）。
+     * 与 `channelProbeFailWindow` 配合：失败计数超出窗口即视为过期，不参与判定。
+     */
+    public static var channelProbeFailThreshold = Config.parseIntEnv("CHANNEL_PROBE_FAIL_THRESHOLD", 3)
+
+    /**
+     * 失败计数的有效期窗口（秒）。
+     *
+     * 【为什么要有窗口】探活周期降到 1 小时后，若仍按「连续 3 次」判定，
+     * 摘除一个坏通道要 3 小时；而若把失败计数做成无期限累计，一次偶发失败
+     * 也会永久累积。三次失败分散在数小时内不该判定为「通道已挂」。
+     * 窗口内累计失败达标才判定 ⇒ 判定时效与探活周期解耦。
+     */
+    public static var channelProbeFailWindow = Config.parseIntEnv("CHANNEL_PROBE_FAIL_WINDOW_SEC", 7200)
+
+    /**
+     * 健康历史表（llm_channel_health）的写入节流窗口（秒）。
+     *
+     * 失败回写每次都要更新 `llm_channel.health`（用户面状态，必须准），
+     * 但往历史表插行会线性涨表（同表已 44,445 行且无清理机制），
+     * 故对历史表单独节流：窗口内的重复失败只更新通道状态、不再插行。
+     */
+    public static var channelProbeHistoryThrottle = Config.parseIntEnv("CHANNEL_PROBE_HISTORY_THROTTLE_SEC", 60)
+
+    /**
+     * 通道注册表兜底轮询的间隔（秒）（T042-H / P0-4）。
+     *
+     * 【为什么从 2 拉到 300】原实现在 `main.cj` 里硬编码 `sleep(Duration.second * 2)`，
+     * 每 2 秒全表 `select *`（21 通道 ≈ 9 KB）并整份重建快照 + 打一行 INFO，
+     * 日均 43,200 次全表 SELECT ≈ 389 MB、43,200 行日志噪音
+     * （实测占 runtime 日志 31.3% 字节 / 34.5% 行数）。
+     *
+     * 变更生效的主来源是**事件总线**（管理端写路径 publish ChannelChanged，秒级），
+     * 本轮询只兜底「绕过事件总线的写路径」（crudgen 通用 CRUD / 手工 SQL），
+     * 5 分钟足够 —— 且轮询本身是两级探测：库里没写入时只读 `code + updated_at` 窄行就返回。
+     *
+     * 环境变量可覆盖：
+     * - CHANNEL_REGISTRY_REFRESH_INTERVAL_SEC（周期秒数，默认 300 = 5 分钟）
+     *   热刷新改这个值后，运行中的轮询下一轮即生效（每轮重读）。
+     */
+    public static var channelRegistryRefreshInterval = Config.parseIntEnv("CHANNEL_REGISTRY_REFRESH_INTERVAL_SEC", 300)
+
+    /**
      * Provide a way to easily get/set environment variables
      */
     public static let env = EnvWrapper()
@@ -261,6 +381,118 @@ public class Config {
                     case None => fallback
                 }
             case None => fallback
+        }
+    }
+
+    /**
+     * 从环境变量读取 Bool 配置，解析失败回退默认值。
+     *
+     * 识别 1/true/on/yes（大小写不敏感，忽略首尾空白）。
+     *
+     * P3-T29 用途：`AGENT_PERMISSION_INTERSECTION_ENFORCE` ——
+     * 权限交集的 shadow mode 开关。默认 false（只记日志不拦截），
+     * 置 true 才真正拦截。
+     *
+     * 为什么要 public：`parseIntEnv` 是 private，外部类不可直调；
+     * 与 `reloadChannelProbeSetting` 同理，由本类统一封装 env 读取语义。
+     */
+    /**
+     * 读取布尔型环境变量（P3-T29 shadow mode 开关用）。
+     *
+     * ## 取值口径
+     * 真值：`1` / `true` / `on` / `yes`（大小写不敏感，前后空白已 trim）；
+     * 假值：`0` / `false` / `off` / `no`；
+     * 其余（含未设置）→ 返回 fallback。
+     *
+     * ## 数据来源
+     * 读的是**进程环境变量**。`.env` 文件由 `main()` 启动首行
+     * `AppConfig.env.load(...)` 一次性载入进程环境，故改 `.env` **须重启**
+     * 才生效（与 `LLM_CHANNEL_AUTO_SWITCH` 的语义一致）。
+     *
+     * ## 为什么 public
+     * `getEnv` 在 `magic.utils` 是 protected（包内可见），跨包的
+     * `magic.app.services.uctoo` / `magic.app.middlewares.auth` 无法直调；
+     * 故由本类统一封装 env 读取语义（与 `reloadChannelProbeSetting` 同理）。
+     */
+    public static func parseBoolEnv(name: String, fallback: Bool): Bool {
+        match (getEnv(name)) {
+            case Some(v) =>
+                let t = v.trimAscii().toAsciiLower()
+                if (t == "1" || t == "true" || t == "on" || t == "yes") {
+                    return true
+                }
+                if (t == "0" || t == "false" || t == "off" || t == "no") {
+                    return false
+                }
+                fallback
+            case None => fallback
+        }
+    }
+
+    /**
+     * 热刷新 4 个探活白名单键的进程内生效值（system-config-sync-v1 / P2）。
+     *
+     * ## 为什么要 public
+     *
+     * `parseIntEnv` 是 private，外部类（HotRefreshRegistry）不可直接调用。
+     * 设计 §6.1 D1 取定：由本方法统一封装 `setEnv(真值) + parseIntEnv`，
+     * HotRefreshRegistry 的 reload 闭包只调这个 public 方法，不跨类直调 private。
+     *
+     * ## 真值从哪来
+     *
+     * Gateway 写完 `.env` 后，真值不会自动进进程环境变量（写文件 ≠ setVariable）。
+     * 故 reload 时由调用方把真值以 `envValue` 传入，先 `setEnv(key, envValue)`
+     * 注入进程，再 `parseIntEnv(key, fallback)` 重读，最后赋给对应 static var。
+     *
+     * 参数:
+     *   - envKey: 白名单键名（4 个之一；非白名单键本方法直接返回 false）
+     *   - envValue: 声明层真值（字符串形态，由调用方从 Gateway 拿到）
+     *
+     * 返回:
+     *   - Bool: 是否命中白名单且成功刷新；解析失败回退默认值仍算成功刷新
+     */
+    public static func reloadChannelProbeSetting(envKey: String, envValue: String): Bool {
+        match (envKey) {
+            case "CHANNEL_PROBE_INTERVAL_SEC" =>
+                setEnv(envKey, envValue)
+                Config.channelProbeInterval = Config.parseIntEnv(envKey, 3600)
+                true
+            case "CHANNEL_PROBE_FAIL_THRESHOLD" =>
+                setEnv(envKey, envValue)
+                Config.channelProbeFailThreshold = Config.parseIntEnv(envKey, 3)
+                true
+            case "CHANNEL_PROBE_FAIL_WINDOW_SEC" =>
+                setEnv(envKey, envValue)
+                Config.channelProbeFailWindow = Config.parseIntEnv(envKey, 7200)
+                true
+            case "CHANNEL_PROBE_HISTORY_THROTTLE_SEC" =>
+                setEnv(envKey, envValue)
+                Config.channelProbeHistoryThrottle = Config.parseIntEnv(envKey, 60)
+                true
+            case _ => false
+        }
+    }
+
+    /**
+     * 热刷新「通道注册表兜底轮询周期」（T042-H / P0-4）。
+     *
+     * 与 `reloadChannelProbeSetting` 同构，但**独立成一个方法**：探活键与注册表轮询键
+     * 是两套参数，混在一个方法里会让「白名单键名（4 个之一）」这类注释失真。
+     *
+     * 参数:
+     *   - envKey: `CHANNEL_REGISTRY_REFRESH_INTERVAL_SEC`
+     *   - envValue: 声明层真值（字符串形态，由调用方从 Gateway 拿到）
+     *
+     * 返回:
+     *   - Bool: 命中键名且成功刷新；解析失败回退默认值仍算成功刷新
+     */
+    public static func reloadChannelRegistrySetting(envKey: String, envValue: String): Bool {
+        match (envKey) {
+            case "CHANNEL_REGISTRY_REFRESH_INTERVAL_SEC" =>
+                setEnv(envKey, envValue)
+                Config.channelRegistryRefreshInterval = Config.parseIntEnv(envKey, 300)
+                true
+            case _ => false
         }
     }
 

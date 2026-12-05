@@ -8,7 +8,7 @@
 
 ### 1.1 两组独立的 API
 
-AgentSkills Runtime v0.0.19 包含两组独立的技能管理 API：
+AgentSkills-runtime v0.0.19 包含两组独立的技能管理 API：
 
 #### `/api/v1/uctoo/skills/*` - 文件系统技能管理 API
 
@@ -458,7 +458,7 @@ async deleteSkillRecord(skillId: string): Promise<{ success: boolean }>
 
 ### 9.1 相关文档
 
-- [AgentSkills Runtime 架构设计](../../docs/architecture.md)
+- [AgentSkills-runtime 架构设计](../../docs/architecture.md)
 - [UCTOO V4 API 规范](https://gitee.com/uctoo/uctoo/blob/master/docs/api-spec.md)
 - [技能管理服务设计](../../src/skill/application/README.md)
 

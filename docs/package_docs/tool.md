@@ -5,7 +5,7 @@
 
 ## 概述
 
-`magic.tool` 是AgentSkills Runtime的工具管理模块,提供22个内置工具,支持多种调用方式,集成RBAC权限体系和审计日志功能。
+`magic.tool` 是AgentSkills-runtime的工具管理模块,提供22个内置工具,支持多种调用方式,集成RBAC权限体系和审计日志功能。
 
 ## 核心组件
 

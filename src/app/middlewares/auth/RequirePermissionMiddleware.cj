@@ -5,7 +5,10 @@ package magic.app.middlewares.auth
 
 import magic.app.core.http.{HttpRequest, HttpResponse, HttpMethod}
 import magic.app.core.middleware.Middleware
-import magic.app.services.uctoo.{PermissionsService, UserHasRolesService, RoleHasPermissionService}
+import magic.app.services.uctoo.{PermissionsService, UserHasRolesService, RoleHasPermissionService, EffectivePermissionResolver}
+// 别名导入：避免与 f_orm 传递引入的 f_config.Config 同名歧义
+// （"ambiguous use of 'Config'"）；项目既有先例见 CosConfig.cj / PermissionConfig.cj。
+import magic.config.{Config as AppConfig}
 import magic.log.LogUtils
 import std.collection.ArrayList
 
@@ -14,20 +17,31 @@ import std.collection.ArrayList
  *
  * 实现标准RBAC权限检查: 用户 → 角色 → 权限
  * 使用 user_has_roles 和 role_has_permission 表
+ *
+ * 【P3-T27 权限交集接入】
+ * 当请求主体的 actorType = `agent_instance`（委托实例）时，额外走
+ * EffectivePermissionResolver 求交判定：有效权限 =
+ * [agent 声明能力 ∩ 人类 RBAC 权限] − DENY_LIST。
+ * 人类请求与 agent_service（共享单例）路径**完全绕过** resolver，
+ * 行为与接入前逐字一致（零性能影响、零回归风险）。
  */
 public class RequirePermissionMiddleware <: Middleware {
     private let permissionsService: PermissionsService
     private let userHasRolesService: UserHasRolesService
     private let roleHasPermissionService: RoleHasPermissionService
+    /** P3-T27：能力交集解析器；为 None 时不启用交集判定（兼容旧装配） */
+    private let effectivePermissionResolver: Option<EffectivePermissionResolver>
 
     public init(
         permissionsService: PermissionsService,
         userHasRolesService: UserHasRolesService,
-        roleHasPermissionService: RoleHasPermissionService
+        roleHasPermissionService: RoleHasPermissionService,
+        effectivePermissionResolver!: Option<EffectivePermissionResolver> = None<EffectivePermissionResolver>
     ) {
         this.permissionsService = permissionsService
         this.userHasRolesService = userHasRolesService
         this.roleHasPermissionService = roleHasPermissionService
+        this.effectivePermissionResolver = effectivePermissionResolver
     }
 
     public func handle(req: HttpRequest, res: HttpResponse, next: () -> Unit): Unit {
@@ -59,8 +73,16 @@ public class RequirePermissionMiddleware <: Middleware {
 
                     // 3. 检查权限
                     if (checkPermission(userIdStr, routePattern, httpMethod)) {
-                        LogUtils.info("RequirePermissionMiddleware", "=== Permission granted ===")
-                        next()
+                        // P3-T27：仅 agent_instance 主体额外走能力交集判定。
+                        // 人类 / agent_service 路径完全不受影响。
+                        let intersectionOk = checkAgentInstanceIntersection(req, userIdStr, routePattern)
+                        if (intersectionOk) {
+                            LogUtils.info("RequirePermissionMiddleware", "=== Permission granted ===")
+                            next()
+                        } else {
+                            LogUtils.info("RequirePermissionMiddleware", "=== Permission denied by capability intersection ===")
+                            res.status(403).json("{\"errno\":\"40303\",\"errmsg\":\"permission denied by capability intersection\"}")
+                        }
                     } else {
                         LogUtils.info("RequirePermissionMiddleware", "=== Permission denied ===")
                         res.status(403).json("{\"errno\":\"40301\",\"errmsg\":\"no permission\"}")
@@ -78,6 +100,89 @@ public class RequirePermissionMiddleware <: Middleware {
             LogUtils.info("RequirePermissionMiddleware", "=== Exception: ${e.message} ===")
             res.status(500).json("{\"errno\":\"50000\",\"errmsg\":\"internal error: ${e.message}\"}")
         }
+    }
+
+    /**
+     * P3-T27 能力交集判定（仅 agent_instance 主体生效）。
+     *
+     * 人类请求与 agent_service（共享单例）路径**完全绕过**本方法，
+     * 直接返回 true —— 与接入前行为逐字一致。
+     *
+     * 判定链：
+     *   1. actorType != "agent_instance" → 放行（不启用交集）
+     *   2. 未装配 resolver → 放行（兼容旧装配，避免误伤）
+     *   3. 路由映射不出表名权限 → fail-closed 拒绝
+     *      （denied_by=no_permission_mapping）
+     *   4. resolver 求交 → 放行 / 拒绝
+     *   5. shadow mode（AGENT_PERMISSION_INTERSECTION_ENFORCE=false，默认）
+     *      → 只记日志不拦截，日志带 (shadow) 后缀
+     */
+    private func checkAgentInstanceIntersection(
+        req: HttpRequest,
+        userId: String,
+        routePattern: String
+    ): Bool {
+        // 1. 只有 agent_instance 主体才启用交集
+        let actorType = readLocalsString(req, "actorType")
+        if (actorType != "agent_instance") {
+            return true
+        }
+        // 2. 未装配 resolver → 放行
+        let resolverOpt = this.effectivePermissionResolver
+        if (resolverOpt.isNone()) {
+            return true
+        }
+        let resolver = resolverOpt.getOrThrow()
+
+        // 3. 路由 → 表名权限 + 动作
+        let required = EffectivePermissionResolver.requiredFromRoute(routePattern)
+        if (required.isEmpty()) {
+            LogUtils.info("[RequirePermissionMiddleware] denied_by=no_permission_mapping actorType=agent_instance route=${routePattern}")
+            // fail-closed：映射不到即拒绝
+            return if (isIntersectionEnforceEnabled()) { false } else { true }
+        }
+
+        // 4. 求交
+        let agentDefId = readLocalsString(req, "agentDefId")
+        let instanceId = readLocalsString(req, "agentInstanceId")
+        let defId = resolver.resolveAgentDefId(instanceId, agentDefId)
+        let result = resolver.resolve(userId, defId, required)
+
+        if (result.allowed) {
+            return true
+        }
+
+        // 5. shadow mode：只记日志不拦截
+        if (!isIntersectionEnforceEnabled()) {
+            LogUtils.info("[RequirePermissionMiddleware] denied_by=${result.deniedBy}(shadow) user=${userId} def=${defId} required=${required}")
+            return true
+        }
+        LogUtils.info("[RequirePermissionMiddleware] denied_by=${result.deniedBy} user=${userId} def=${defId} required=${required}")
+        return false
+    }
+
+    /**
+     * 读取 locals 中的字符串字段（locals 值为 ?Any，按中间件既有写法转型）。
+     */
+    private func readLocalsString(req: HttpRequest, key: String): String {
+        let raw = req.getLocals(key)
+        if (raw.isNone()) {
+            return ""
+        }
+        // locals 值为 ?Any；按中间件既有写法转型为 ?String
+        return match (raw.getOrThrow() as String) {
+            case Some(s) => s
+            case None => ""
+        }
+    }
+
+    /**
+     * P3-T29 shadow mode 开关：AGENT_PERMISSION_INTERSECTION_ENFORCE。
+     * 默认 false（只记日志不拦截）；置 1/true/on/yes 才真正拦截。
+     * 读取走 Config.parseBoolEnv（public），避免跨包直调 protected 的 getEnv。
+     */
+    private func isIntersectionEnforceEnabled(): Bool {
+        AppConfig.parseBoolEnv("AGENT_PERMISSION_INTERSECTION_ENFORCE", false)
     }
 
     /**

@@ -1,11 +1,11 @@
-# AgentSkills Runtime Java SDK
+# AgentSkills-runtime Java SDK
 
-Java SDK for AgentSkills Runtime - Install, manage, and execute AI agent skills with built-in runtime support.
-AgentSkills Runtime Java SDK - 用于安装、管理和执行 AI 代理技能的 Java SDK，内置运行时支持。
+Java SDK for AgentSkills-runtime - Install, manage, and execute AI agent skills with built-in runtime support.
+AgentSkills-runtime Java SDK - 用于安装、管理和执行 AI 代理技能的 Java SDK，内置运行时支持。
 
 ## Features
 
-- **Runtime Management**: Install, start, stop, and check status of AgentSkills Runtime
+- **Runtime Management**: Install, start, stop, and check status of AgentSkills-runtime
 - **Skill Management**: List, install, uninstall, and update skills
 - **Skill Execution**: Execute skills with parameters
 - **Tool Execution**: Execute specific tools within skills
@@ -79,7 +79,7 @@ System.out.println("Runtime installed: " + installed);
 
 // Download runtime if not installed
 if (!installed) {
-    boolean downloaded = runtime.downloadRuntime("0.0.30");
+    boolean downloaded = runtime.downloadRuntime("0.0.32");
     System.out.println("Runtime downloaded: " + downloaded);
 }
 

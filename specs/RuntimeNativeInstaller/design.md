@@ -260,7 +260,7 @@ apps/agentskills-runtime/
   cjc-version = "1.1.3"
   name = "uc_installer"
   version = "1.0.0"
-  description = "AgentSkills Runtime 原生安装引导器（独立 executable）"
+  description = "AgentSkills-runtime 原生安装引导器（独立 executable）"
   output-type = "executable"          # 照抄 skills/llm_channel_tokendance/cjpm.toml:7
   src-dir = "src"
   target-dir = "target"
@@ -1222,7 +1222,7 @@ cls
 title AgentSkills Installer
 
 echo ========================================
-echo   AgentSkills Runtime Installer
+echo   AgentSkills-runtime Installer
 echo ========================================
 echo.
 

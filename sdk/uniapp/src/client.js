@@ -1,10 +1,10 @@
-// AgentSkills Runtime UniApp Client
+﻿// AgentSkills-runtime UniApp Client
 // 处理与 Runtime API 的 HTTP 通信
 
 import { DEFAULT_BASE_URL, DEFAULT_TIMEOUT } from './constants.js';
 
 /**
- * AgentSkills Runtime 客户端
+ * AgentSkills-runtime 客户端
  */
 export default class SkillsClient {
   /**

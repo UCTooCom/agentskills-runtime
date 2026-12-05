@@ -182,3 +182,33 @@ cjpm run --skip-build --name magic.plugin.tools.plugingen --run-args "--name lrt
 - **plugingen**：生成插件到 `skills/{name}/`（插件轨，不触碰 `AutoRouteConfig.cj`）
 
 两条并行通道，模板独立演进，互不依赖。plugingen 的多表/保护区/幂等追加行为以 crudgen 为基准保持一致。
+
+## 插件轻量化与 uniqueDeps 占位
+
+从 v0.0.31 起，`plugingen` 在生成的 `plugin.yaml` header 区（保护区外，AutoCreateCode 之前）追加一行占位：
+
+```yaml
+name: my_plugin
+version: 1.0.0
+mode: process
+command: ./skills/my_plugin/target/release/bin/skill_my_plugin.exe
+enabled: true
+order: 10
+autoRestart: true
+# TODO: 独有依赖仓颉包名（宿主 bin/ 已含的依赖不必列出），如 ["my_sdk"]
+uniqueDeps: []
+#region AutoCreateCode
+description: ...
+routes: ...
+#endregion AutoCreateCode
+```
+
+**为什么放在 header 区（保护区外）**：`plugingen` 每次重生成会刷新 `#region / #endregion` 之间的表清单、路由等自动维护项；开发者二开区（保护区外）写入的值不应被覆盖。`uniqueDeps` 正是开发者二开字段——填写一次后，后续重生成不会重置它。
+
+**打包期由 `package_release` 消费**：见 [插件轻量化方案（已实现）](../specs/plugin-lightweight-plan.md) 的"独有依赖处理"章节。打包脚本 `handleUniqueDepsForSkill` 会把声明项与宿主 `bin/` 的 DLL 集合比对：
+
+- 宿主已有 → `[LW-OK]`（不随包）
+- 宿主没有 → 从 `libs/{dep}` 或 `{dep}@org` 取 DLL，复制到技能目录两处副本（`[LW-COPY]`）
+- 未声明但构建产物里宿主没有 → 自动兜底随包 `[LW-AUTO]` + `[LW-HINT]` 提示补登（fail-safe，避免发布缺库包）
+
+**向后兼容**：旧插件（没有 `uniqueDeps` 字段）全部走自动兜底路径，打包不报错。

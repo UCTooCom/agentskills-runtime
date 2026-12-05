@@ -136,6 +136,22 @@ public class SyncManager {
         return result
     }
 
+    /**
+     * 由组合根（main.cj）注入额外 handler。
+     *
+     * config handler 位于 uctoo 包，而该包已 import 顶层 sync 包（审计日志别名）；
+     * 若这里反向 import uctoo 会形成包循环依赖。故改为注入式注册，syncAll 主循环零改动。
+     */
+    public func registerHandler(entityType: String, handler: SyncHandler): Unit {
+        mutex.lock()
+        try {
+            handlers.add(entityType, handler)
+            LogUtils.info("SyncManager: handler registered - ${entityType}")
+        } finally {
+            mutex.unlock()
+        }
+    }
+
     public func getHandler(entityType: String): Option<SyncHandler> {
         handlers.get(entityType)
     }

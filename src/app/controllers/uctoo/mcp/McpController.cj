@@ -140,7 +140,7 @@ public class McpController {
         <h1>MCP Server with HTTP Streaming</h1>
 
         <div class="info">
-            <p><strong>AgentSkills Runtime MCP Interface</strong></p>
+            <p><strong>AgentSkills-runtime MCP Interface</strong></p>
             <p>This endpoint provides an embedded web UI for MCP server management and skill execution.</p>
         </div>
 

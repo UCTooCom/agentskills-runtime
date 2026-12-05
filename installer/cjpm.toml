@@ -2,7 +2,7 @@
   cjc-version = "1.1.3"
   # -O2：bcrypt 等热路径依赖需优化；--dy-std 动态链接 std 标准库（与出包 DLL 同目录策略一致）
   compile-option = "-O2 --dy-std -Woff all -Woff unused"
-  description = "UCToo AgentSkills Runtime 仓颉原生安装器（独立 executable）"
+  description = "UCToo AgentSkills-runtime 仓颉原生安装器（独立 executable）"
   link-option = "--allow-multiple-definition"
   name = "uc_installer"
   output-type = "executable"

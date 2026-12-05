@@ -210,6 +210,20 @@ public class LrtInterventionService {
      * 再按 agent_id + task_id 精确计数（agent_contexts.metadata 里带 task_id）。
      * 任一步查不到都返回 0（视为「无可用检查点」），这比抛异常更符合调用方语义：
      * 探测失败与确实没有检查点，对用户而言后果相同——都是从首轮跑。
+     *
+     * ── 2026-11-29 OOM 修复（P0-3）：改为 SQL 侧 COUNT ──────────────────────
+     * 原实现是「拉最多 500 行回来，在插件侧逐行数」；而 `agent_contexts` 每行的
+     * `messages` 列存着**整轮对话全文**（单行实测可达 4.15 MB），
+     * 500 行就是数百 MB 常驻内存 ⇒ 与 loadLatest 的 50 行同源的 OOM 事故。
+     * 现改为宿主 host.db 的 `count` 操作：SQL 侧 `COUNT(*)`，只回一个数字，
+     * 内存占用与行数无关。
+     *
+     * ── 口径修正：metadata 的键名是 `taskId`（驼峰），不是 `task_id` ─────────
+     * 写入方（宿主 `CheckpointManager` 与插件 `LrtCheckpointStore`）落的都是
+     * `metadata.taskId`；原实现读的是 `metadata.task_id`，**恒读不到**，
+     * 于是 `metaTaskId.isEmpty()` 恒真 ⇒ 实际数的是「该 agent 的全部检查点」，
+     * 与本方法注释声明的「按 task_id 精确计数」不符。
+     * 现统一按 `taskId` 过滤，并保留「metadata 里没有 taskId 的行也计入」的原语义。
      */
     private static func countCheckpoints(taskId: String, userId: String, permArr: ArrayList<JsonValue>): Int64 {
         let taskRow = LrtPersistService.queryOne(
@@ -219,20 +233,18 @@ public class LrtInterventionService {
         if (agentId.isEmpty()) {
             return 0
         }
-        let rows = LrtPersistService.queryMany(
-            LrtPersistService.TABLE_AGENT_CONTEXTS,
-            "agent_id = '${agentId}'",
-            userId, permArr, 500
-        )
-        // agent_contexts 无 task_id 列，用 metadata 里的 task_id 过滤（与 CheckpointManager 写入约定一致）
-        var count: Int64 = 0
-        for (row in rows) {
-            let metaTaskId = LrtInterventionService.extractNestedStringFromJson(row, "metadata", "task_id")
-            if (metaTaskId.isEmpty() || metaTaskId == taskId) {
-                count = count + 1
-            }
+        // taskId / agentId 会被拼进 SQL 的 WHERE 子句，必须先过白名单（fail-closed）
+        if (!LrtPersistService.isSafeKey(taskId) || !LrtPersistService.isSafeKey(agentId)) {
+            eprintln("[lrt-intervention] taskId/agentId 含非法字符，拒绝拼接进过滤条件")
+            return 0
         }
-        return count
+        let whereClause = "agent_id = '${agentId}' AND deleted_at IS NULL "
+            + "AND (metadata::jsonb->>'taskId' IS NULL OR metadata::jsonb->>'taskId' = '${taskId}')"
+        return LrtPersistService.countWhere(
+            LrtPersistService.TABLE_AGENT_CONTEXTS,
+            whereClause,
+            userId, permArr
+        )
     }
 
     // ── cancel / force_cancel：取消 ───────────────────────────────
@@ -482,19 +494,6 @@ public class LrtInterventionService {
         match (v[key]) {
             case Some(JsonValue.Number(n)) => return Int64(n)
             case _ => return 0
-        }
-    }
-
-    private static func extractNestedStringFromJson(v: JsonValue, outerKey: String, innerKey: String): String {
-        match (v[outerKey]) {
-            case Some(JsonValue.String(s)) =>
-                try {
-                    let parsed = JsonValue.parse(s)
-                    return LrtInterventionService.extractStringFromJson(parsed, innerKey)
-                } catch (_: Exception) {
-                    return ""
-                }
-            case _ => ""
         }
     }
 

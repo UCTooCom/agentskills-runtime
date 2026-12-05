@@ -1037,3 +1037,15 @@ stop
 - webmcp-cli 同步后建议在其目录 `pnpm install && pnpm build` 复核（CLI 独立，不影响 web-admin 运行时）。
 - `web-admin/web` 执行 `npm run build` / `vue-tsc` 复核 tiny-vue 3.32.0 升级无类型/API 断裂。
 - next-remoter 定制组件与 `AgentModelProvider.ts` 保持不变，须确认构建后 LRT HTML 报告、WebMCP 代操作等既有能力正常。
+
+## **4. 本轮增量同步（2026-11）结论**
+
+> 完整记录见同目录 `2026-11-incremental-sync.md`。
+
+- **基线 → HEAD**：webmcp-sdk `47a2b03→4422418`、tiny-robot `1b77e17e→b426c6bd`、genui-sdk `60f7af61→1462ef6c`。
+- **消费面**：web-admin 活跃消费 webmcp-sdk(next-sdk / next-remoter)、tiny-robot(components / svgs)、genui-sdk(frameworks/vue / core / materials)；tiny-robot(chat / kit)、genui-sdk(skill-generator / benchmarks) 仅作 vendored 副本。
+- **合并动作**：
+  - webmcp-sdk：本地已是上游超集，**零改动**。
+  - tiny-robot：采纳 26 个上游新增文件（9 源码 + 17 测试），保留 4 本地独有 + 57 fork 差异。
+  - genui-sdk：采纳 2 个元数据文件（bundle.json / skill-generator/package.json），保留 1 本地基准样例。
+- **验证**：合并后 `diff -rq` 显式 only-upstream 全部归零，本地 fork 差异完整保留。

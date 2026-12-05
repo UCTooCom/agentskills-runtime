@@ -31,13 +31,21 @@ https://mp.weixin.qq.com/s/qFae5uqJsOAEkn1LN12tuA
 `host.db` / `host.mcp` / `host.event` / `host.db_schema_lookup` / `host.cache` / `host.log`，
 **没有 `host.agent.invoke`**，插件进程里跑不了子 agent。
 
+**执行形态（5 → 2）**：research（上下文隔离）与 test（独立评审）真派生子 agent；
+spec/design/task 由**主 agent 直执行**（`prompts/<stage>.md` + `contracts/stage_contracts.json`
++ `SubAgentContractVerifier` 校验），code 亦直执行。文档步的 `agent_id` 为必需参数，
+缺省时接口直接 400（三份文档子 agent 声明已删除，不回退派生）；
+`config.json` 的 `directDocStages=false` 仅用于回滚，启用前须恢复 `agents/*.md`。
+
 | 目录 | 内容 |
 |---|---|
-| `SKILL.md` | 六步方法论 + 五闸口 `decision-points` + 子 agent 声明表 |
-| `COMPOSITION.yaml` | 六步编排（long-running-task 同款 schema） |
+| `SKILL.md` | 六步方法论 + 四闸口 `decision-points` + 子 agent 声明表 + 资源导航 |
+| `references/` | 分册：阶段执行 / 宿主集成 / 大工程拆分 / git SOP / 子 agent 策略 |
+| `COMPOSITION.yaml` | 六步编排契约（step / depends_on / condition / acceptance_criteria） |
 | `DATA_CONTRACT.yaml` | 表/字段读写契约 |
-| `agents/` | 五个子 agent 声明文件（**约定即注册**：文件是唯一来源，删文件即下线） |
-| `prompts/` | 每步执行提示词（"这一步怎么做"） |
+| `agents/` | **两个真派生**子 agent 声明（research / test）；**约定即注册**：文件是唯一来源，删文件即下线。spec/design/task 的三份声明已删除（回滚需从版本库恢复） |
+| `prompts/` | 每步执行提示词（"这一步怎么做"）；spec/design/task 的提示词是**直执行唯一说明书** |
+| `contracts/` | `stage_contracts.json`：文档直执行步的输出契约（章节 / 占位符 / 最小字数），宿主按此校验 |
 | `templates/` | 文档模板（实体复制，插件自完备，不依赖目录外文件；共九份：六步七份 + 主工程子系统目录 `specs-index-template.md` + 子系统集成契约 `subsystem-contract-template.md`） |
 | `src/` | 薄壳：`main.cj` + `effects.cj` |
 
@@ -72,7 +80,7 @@ plugins:
 - **日志只走 stderr**：`stdout` 是 stdio RPC 通道，往它打印会污染解析。
 - 阶段文档默认落 runtime 自有 `specs/{feature_name}/`；**用户显式指定输出目录时以用户为准**
   （`output_dir` 参数），不再纠结目录属谁——默认行为才是"禁落 `.codeartsdoer/specs/`"这条约束所管的对象。
-- HTTP 入口只有五个（详见 `SKILL.md「路由」`）：`start` / `run` / `run-stage` / `review` / `status`。
+- HTTP 入口只有五个（详见 `references/host-integration.md`）：`start` / `run` / `run-stage` / `review` / `status`。
   `run` 与 `run-stage` 都可传 `stage` 指定执行阶段（跳步续跑，例：前面几步已完成，直接
   `{ "stage": "code" }` 跑编码）；传了就只跑这一步，跑完停在 `gate-code` 闸口等人决策。
 

@@ -4,6 +4,7 @@
 package magic.app.dao.uctoo
 
 // ========== 自定义引入区域（在此区域添加自定义import，不会被覆盖）==========
+import magic.app.models.uctoo.{LlmChannelSnapshotPO, LlmChannelStampPO}
 
 // ========== 自动生成代码区域（以下代码会被自动生成覆盖）==========
 //#region AutoCreateCode
@@ -495,28 +496,70 @@ ${arg(entity.code)},
         ''').update
     }
 
+    /**
+     * 探活结果写回（能力位 + 健康快照 + 探测时间）。
+     * UCTOO V4 规范：updated_at 由应用层在每次 UPDATE 时维护，
+     * 因此即使这是内部定时任务触发的写回，也必须同步刷新 updated_at，
+     * 不能让库里的 updated_at 长期停在创建/上次管理端编辑时刻。
+     */
     func updateChannelProbe(code: String, capabilities: String, health: String, probeAt: DateTime): Int64 {
         executor.setSql('''
             update llm_channel set
                 capabilities = ${arg(capabilities)},
                 health = ${arg(health)},
-                probe_at = ${arg(probeAt)}
+                probe_at = ${arg(probeAt)},
+                updated_at = ${arg(DateTime.now())}
             where code = ${arg(code)} and deleted_at is null
         ''').update
     }
 
+    /**
+     * 探活状态翻转写回（status + 探测时间）。
+     * 同 updateChannelProbe：按 V4 规范同步维护 updated_at。
+     */
     func updateChannelStatusOnly(code: String, status: String, probeAt: DateTime): Int64 {
         executor.setSql('''
             update llm_channel set
                 status = ${arg(status)},
-                probe_at = ${arg(probeAt)}
+                probe_at = ${arg(probeAt)},
+                updated_at = ${arg(DateTime.now())}
             where code = ${arg(code)} and deleted_at is null
         ''').update
     }
 
     func softDeleteModelChannelById(id: String): Int64 {
         executor.setSql('''
-            update llm_channel set deleted_at = ${arg(DateTime.now())} where id = ${arg(id)}
+            update llm_channel set deleted_at = ${arg(DateTime.now())}, updated_at = ${arg(DateTime.now())} where id = ${arg(id)}
         ''').update
+    }
+
+    // ==================== T042-H：注册表轻量读取（P0-2 / P1） ====================
+
+    /**
+     * 注册表快照行：只取快照真正用到的 12 列，避开 health / config / scopes 三个 jsonb 大列。
+     *
+     * 【为什么必须用专用轻量 PO】f_orm 对非空字段「缺列即抛」，用 `LlmChannelPO`
+     * 做窄列查询会运行时炸；详见 `LlmChannelSnapshotPO` 的注释。
+     *
+     * 【排序】与 `findAllModelChannels()` 保持一致（priority desc, created_at asc），
+     * 保证「同一批数据在两种读取路径下的顺序相同」，避免默认通道判定出现抖动。
+     */
+    func findAllModelChannelSnapshotRows(): ArrayList<LlmChannelSnapshotPO> {
+        executor.setSql('''
+            select code, protocol, base_url, secret_ref, api_key, display_name, capabilities, status, is_default, default_model, revision, updated_at
+            from llm_channel where deleted_at is null order by priority desc, created_at asc
+        ''').list<LlmChannelSnapshotPO>()
+    }
+
+    /**
+     * 变更探测用的窄行：只取 code + updated_at（P1 第 1 级探测）。
+     *
+     * 全表 21 通道时约 0.6 KB/轮，比整行读取省两个数量级。
+     * 判定「库里没发生任何写入」后直接跳过全量读取与快照重建。
+     */
+    func findAllModelChannelStampRows(): ArrayList<LlmChannelStampPO> {
+        executor.setSql('''
+            select code, updated_at from llm_channel where deleted_at is null
+        ''').list<LlmChannelStampPO>()
     }
 }

@@ -54,6 +54,8 @@ public class AgentsService {
             
             if (!id.isEmpty()) {
                 entity.id = id
+                // P3-T25 双触发失效：新建 agent（可能带 capabilities）→ 打掉该 def 的缓存
+                invalidateCapabilityCache(entity.id)
                 return APIResult<AgentsPO>(entity)
             } else {
                 return APIResult<AgentsPO>(false, "数据库操作失败")
@@ -88,9 +90,6 @@ public class AgentsService {
             }
             if (entity.description.isSome()) {
                 existingEntity.description = entity.description
-            }
-            if (entity.skillName.isSome()) {
-                existingEntity.skillName = entity.skillName
             }
             if (entity.status.isSome()) {
                 existingEntity.status = entity.status
@@ -155,6 +154,34 @@ public class AgentsService {
             if (entity.lastSyncAt.isSome()) {
                 existingEntity.lastSyncAt = entity.lastSyncAt
             }
+            if (entity.aic.isSome()) {
+                existingEntity.aic = entity.aic
+            }
+            if (entity.identityStatus.size > 0) {
+                existingEntity.identityStatus = entity.identityStatus
+            }
+            if (entity.aipRegisteredAt.isSome()) {
+                existingEntity.aipRegisteredAt = entity.aipRegisteredAt
+            }
+            if (entity.capabilities.isSome()) {
+                existingEntity.capabilities = entity.capabilities
+            }
+            if (entity.defaultInputTypes.isSome()) {
+                existingEntity.defaultInputTypes = entity.defaultInputTypes
+            }
+            if (entity.defaultOutputTypes.isSome()) {
+                existingEntity.defaultOutputTypes = entity.defaultOutputTypes
+            }
+            existingEntity.discoverable = entity.discoverable
+            if (entity.skillName.isSome()) {
+                existingEntity.skillName = entity.skillName
+            }
+            if (entity.profileSkills.isSome()) {
+                existingEntity.profileSkills = entity.profileSkills
+            }
+            if (entity.instantiationPolicy.size > 0) {
+                existingEntity.instantiationPolicy = entity.instantiationPolicy
+            }
 
             
             // 设置更新时间和ID
@@ -164,6 +191,8 @@ public class AgentsService {
             let rows = getExecutor().updateAgents(existingEntity)
             
             if (rows > 0) {
+                // P3-T25 双触发失效：agent 能力编辑 → 该 def 的有效权限缓存立即失效
+                invalidateCapabilityCache(entityId)
                 return APIResult<AgentsPO>(existingEntity)
             } else {
                 return APIResult<AgentsPO>(false, "更新失败")
@@ -956,4 +985,25 @@ public class AgentsService {
 
 //#endregion AutoCreateCode
 // ========== 定制开发方法（在此区域添加自定义方法）==========
+
+    /**
+     * P3-T25 双触发失效：agent 能力（permissions）变更后立即打掉该 def
+     * 的有效权限缓存。
+     *
+     * 缓存键为 `user|def`，agent 能力变更只影响 capabilities(def) 这一侧，
+     * 故按 def 后缀全量失效该 def 的全部条目。
+     *
+     * 失败不影响主流程（缓存 60s 后自然过期，只影响生效时效）。
+     */
+    private func invalidateCapabilityCache(agentDefId: String): Unit {
+        if (agentDefId.isEmpty()) {
+            return
+        }
+        try {
+            let invalidator = AgentCapabilityCacheInvalidator(UserHasRolesService())
+            invalidator.invalidateByAgentDef(agentDefId)
+        } catch (e: Exception) {
+            LogUtils.warn("[AgentsService] invalidate capability cache failed: ${e.message}")
+        }
+    }
 }

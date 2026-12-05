@@ -63,7 +63,22 @@ public class LrtCheckpointStore {
      * 同一 agent 可能并发跑多个任务，只按 agent 取会拿到别的任务的检查点，
      * 恢复后上下文错位，比不恢复更难排查。
      *
-     * 找不到返回 JsonValue.Null；metadata 解析失败的行直接跳过（脏数据不该拖垮恢复）。
+     * ── 2026-11-29 OOM 修复（P0-2）：过滤下推 + 只取 1 行 ──────────────────
+     * 原实现是「拉 50 行全量正文 → 在插件侧逐行 parse metadata 挑 taskId」。
+     * 但每行的 `messages` 列存着**整轮对话全文**（宿主写入时可达数 MB），
+     * 实测该 agent 下 25 行合计 **24.7 MB**（平均 1.03 MB/行，最大 4.15 MB），
+     * 宿主还要再 `stringify()` 一份打日志 ⇒ 瞬时峰值数百 MB ⇒ OutOfMemoryError，
+     * 并连带把「插件→宿主 RPC」拖到超时（host.db Request timeout）。
+     *
+     * 现在把 taskId 过滤下推到 SQL（`metadata::jsonb->>'taskId'`）并只取 1 行：
+     * 查询体量从 25 行 / 24.7 MB 降到 1 行 / ~1 MB（降 25 倍），
+     * 同时不再需要插件侧逐行解析 metadata。
+     *
+     * 语义不变：SQL 里 `ORDER BY created_at DESC LIMIT 1` 取的仍是
+     * 「该 agent + 该 taskId 下最新的一条」，与原来「按 created_at DESC 遍历、
+     * 返回第一条 taskId 匹配的行」等价。
+     *
+     * 找不到返回 JsonValue.Null。
      */
     public static func loadLatest(
         taskId: String,
@@ -74,24 +89,25 @@ public class LrtCheckpointStore {
         if (agentId.isEmpty()) {
             return JsonValue.Null
         }
+        // taskId / agentId 会被拼进 host.db 的 where 子句（最终落到 SQL 的 WHERE），
+        // 因此必须先做白名单校验，否则构成注入面。含非法字符一律 fail-closed。
+        if (!LrtPersistService.isSafeKey(taskId)) {
+            eprintln("[lrt-checkpoint] taskId 含非法字符，拒绝拼接进过滤条件")
+            return JsonValue.Null
+        }
+        if (!LrtPersistService.isSafeKey(agentId)) {
+            eprintln("[lrt-checkpoint] agentId 含非法字符，拒绝拼接进过滤条件")
+            return JsonValue.Null
+        }
+        let whereClause = "agent_id = '${agentId}' AND deleted_at IS NULL "
+            + "AND metadata::jsonb->>'taskId' = '${taskId}'"
         let rows = LrtPersistService.queryMany(
             LrtPersistService.TABLE_AGENT_CONTEXTS,
-            "agent_id = '${agentId}' AND deleted_at IS NULL",
-            userId, permArr, 50
+            whereClause,
+            userId, permArr, 1
         )
-        for (r in rows) {
-            let metaText = LrtCheckpointStore.strOf(r, "metadata")
-            if (metaText.isEmpty()) {
-                continue
-            }
-            try {
-                let meta = JsonValue.parse(metaText)
-                if (LrtCheckpointStore.strOf(meta, "taskId") == taskId) {
-                    return r
-                }
-            } catch (e: Exception) {
-                eprintln("[lrt-checkpoint] metadata 解析失败，跳过该检查点: ${e.message}")
-            }
+        if (rows.size > 0) {
+            return rows[0]
         }
         return JsonValue.Null
     }

@@ -61,10 +61,19 @@ public class SkillAwareAgent <: BaseAgent {
         _registerSkillsAsTools()
     }
 
+    /// 当前 protocol 会话 ID（由 setSessionInfo 写入共享上下文）。
+    /// SSEEventBridge 与 AgentPersistenceEventHandler 用它把并发事件路由回正确的
+    /// 浏览器实例 / 数据库任务，不能再用 agentName 这种跨用户会重名的键。
+    public prop sessionId: String {
+        get() { _sessionContext.sessionId }
+    }
+
     private func _registerSkillsAsTools(): Unit {
         LogUtils.info("Registering built-in tools")
         try {
-            BuiltinToolsRegistry.registerAll(_toolManager)
+            // v1.4：把本 agent 的会话上下文透传给 HttpTool，
+            // 使其按实例派生 token 键（与 LRT 工具注入范式一致）。
+            BuiltinToolsRegistry.registerAll(_toolManager, sessionContext: Some(_sessionContext))
             GetSkillContentTool.setSkillManager(_skillManagerVar)
             LogUtils.info("All builtin tools registered via BuiltinToolsRegistry")
         } catch (ex: Exception) {

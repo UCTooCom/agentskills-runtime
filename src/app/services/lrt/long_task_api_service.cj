@@ -30,8 +30,8 @@ import magic.log.LogUtils
 // 注：CrontabPO / CrontabLogPO 随「取消自动续跑」（2026-09-23）一并移除——
 // submitTask 不再建常驻调度行，本文件不再直接构造这两类 PO。
 import magic.app.models.uctoo.AgentTasksPO
-import magic.app.services.uctoo.{AgentTasksService, CrontabService, CrontabLogService, AgentsService}
-import magic.app.services.bridge.CheckpointManager
+import magic.app.services.uctoo.{AgentTasksService, CrontabService, CrontabLogService, AgentsService, AgentInstanceService}
+import magic.app.services.bridge.{CheckpointManager, LrtEventBridge}
 // 注意：此处**不可** import magic.app.services.crontab。
 // crontab.executor 已依赖本包（LrtPluginExecutor 驱动 LrtHostExecutor/LrtPluginClient），
 // 反向 import 会构成 crontab -> crontab.executor -> lrt -> crontab 包环，cjpm 拒绝构建。
@@ -205,17 +205,63 @@ public class LongTaskApiService {
             // （终态/awaiting_review/任务缺失 → 停表并短路）拦住，不依赖本处改动。
             let crontabId = ""
 
-            // ── 3) 回调插件做 AI 自主规划 ─────────────────────────
-            // 规划失败**不阻断**提交：任务与调度已就绪，规划可重试（干预 adjust_goal 会重新触发）。
-            // 若此处直接失败，用户会以为"任务没提交成功"，但库里其实已经有记录了，反而更乱。
-            match (LrtPluginClient.plan(taskId, goal, userId, ArrayList<String>(), creator: agentUctooUserId, ownerUserId: userId, agentId: agentId)) {
-                case Ok(planJson) =>
-                    LogUtils.info("[LongTaskApiService] 插件规划完成: taskId=${taskId}")
-                    LongTaskApiService.mergePlanIntoPayload(this.tasksService, taskId, JsonValue.fromStr(planJson.stringify()))
-                case Err(e) =>
-                    LogUtils.warn("[LongTaskApiService] 插件规划失败（不阻断提交）: ${e}")
-                case _ =>
-                    LogUtils.warn("[LongTaskApiService] 插件规划无结果（不阻断提交）")
+            // ── 2b) 惰性物化智能体实例（P2-T20，design §7 阶段 P2）─────────
+            // 触发点选 LRT 提交：纯聊天用户不经过此路径（无实例行），
+            // 干活用户提交任务即物化，UNIQUE(def,owner) 保证恰好 1 行。
+            // agentId = agent 定义 id，userId = 归属人类 id；两者此处均非空。
+            // 物化失败不阻断任务提交（materialize 内部吞异常返回空串）。
+            let materializedId = AgentInstanceService().materialize(agentId, userId, "lrt_submit")
+            if (!materializedId.isEmpty()) {
+                LogUtils.info("[LongTaskApiService] agent_instance materialized: taskId=${taskId} instance=${materializedId}")
+            }
+
+            // ── 2c) 【2026-11-28 修复】提交即推送度事件，点亮前端左下角进度卡 ──
+            // 根因：此前进度卡首次点亮**只**依赖 LrtHostExecutor.pushHtmlArtifactsToChat
+            // 在回合产物里发现 .html 文件时推的 artifact_ready；纯数据型任务（写库/查询）
+            // 没有 HTML 产物 ⇒ 全程零 lrt_event ⇒ 卡片永不显示。插件侧 10 类事件走反向
+            // invoke（ctx.invoke("host.event","emit")），而宿主→插件 RPC 100% 超时、
+            // runTask 从未被调度，那些事件同样到不了前端。
+            // 修法：提交成功即在宿主侧推一条 progress_update，不依赖插件 RPC 与产物形态。
+            // 提交接口本就持有 sessionId / traceId / goal，无需回查 DB；观测面异常吞掉，
+            // 不阻断提交。详见：
+            // .codeartsdoer/specs/long-running-task/problem-analysis-20261128-lrt-progress-card-invisible.md
+            try {
+                LrtEventBridge.instance.pushProgressUpdate(
+                    taskId, sessionId, agentId,
+                    0, LrtHostExecutor.maxHostRounds(), "长程任务已提交，宿主执行器接管",
+                    None, goal, traceId
+                )
+            } catch (e: Exception) {
+                LogUtils.warn("[LongTaskApiService] 进度事件推送失败（不影响提交）: ${e.message}")
+            }
+
+            // ── 3) 回调插件做 AI 自主规划（异步，不占用提交接口线程）──────
+            // 【2026-11-28 根因修复】此前这里是同步调用，历史日志显示宿主→插件的
+            // lrt-plan 100% 在 60s 后 Request timeout（0 次成功）。但插件的业务其实
+            // 已经完成并自己写回了 payload.plan（见日志 08:13:42 的 UPDATE），
+            // 只是 JSON-RPC 响应没有回到宿主。同步等待除了白等 60 秒没有任何收益，
+            // 还让"提交成功"的请求看起来卡死。详见：
+            // .codeartsdoer/specs/long-running-task/problem-analysis-20261128-lrt-state-stuck.md
+            //
+            // 改为 spawn 异步：提交接口立即返回；状态机由宿主执行器兜底推进（见
+            // LrtHostExecutor.runRoundThenDispatch），不再押注这次 RPC 的响应。
+            // spawn 闭包不能捕获可变变量，所有入参先固化成不可变快照。
+            let planTaskId = taskId
+            let planGoal = goal
+            let planUserId = userId
+            let planAgentId = agentId
+            let planCreator = agentUctooUserId
+            let planTasksService = this.tasksService
+            spawn { =>
+                match (LrtPluginClient.plan(planTaskId, planGoal, planUserId, ArrayList<String>(), creator: planCreator, ownerUserId: planUserId, agentId: planAgentId)) {
+                    case Ok(planJson) =>
+                        LogUtils.info("[LongTaskApiService] 插件规划完成: taskId=${planTaskId}")
+                        LongTaskApiService.mergePlanIntoPayload(planTasksService, planTaskId, JsonValue.fromStr(planJson.stringify()))
+                    case Err(e) =>
+                        LogUtils.warn("[LongTaskApiService] 插件规划未响应（异步，已由宿主执行器兜底）: taskId=${planTaskId}, reason=${e}")
+                    case _ =>
+                        LogUtils.warn("[LongTaskApiService] 插件规划无结果（异步，已由宿主执行器兜底）: taskId=${planTaskId}")
+                }
             }
 
             // ── 4) 立即触发首回合 ─────────────────────────────────

@@ -1,6 +1,6 @@
 # @opencangjie/skills
 
-JavaScript/TypeScript SDK for AgentSkills Runtime - Install, manage, and execute AI agent skills with built-in runtime support.
+JavaScript/TypeScript SDK for AgentSkills-runtime - Install, manage, and execute AI agent skills with built-in runtime support.
 
 ## Features
 

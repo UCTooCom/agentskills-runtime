@@ -210,7 +210,7 @@ describe('AgentSkillsClient', () => {
 {
   "name": "@uctoo/agentskills-sdk",
   "version": "2.0.0",
-  "description": "AgentSkills Runtime JavaScript SDK (uctoo v4 compatible)",
+  "description": "AgentSkills-runtime JavaScript SDK (uctoo v4 compatible)",
   "main": "src/agentskills-client.js",
   "scripts": {
     "test": "jest",

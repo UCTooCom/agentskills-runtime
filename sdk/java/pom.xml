@@ -9,8 +9,8 @@
     <version>1.0.1</version>
     <packaging>jar</packaging>
 
-    <name>AgentSkills Runtime Java SDK</name>
-    <description>Java SDK for AgentSkills Runtime - Install, manage, and execute AI agent skills with built-in runtime support</description>
+    <name>AgentSkills-runtime Java SDK</name>
+    <description>Java SDK for AgentSkills-runtime - Install, manage, and execute AI agent skills with built-in runtime support</description>
     <url>https://atomgit.com/uctoo/agentskills-runtime</url>
 
     <licenses>

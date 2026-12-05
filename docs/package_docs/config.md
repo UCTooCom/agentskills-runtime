@@ -199,7 +199,7 @@ func load(path: Path): String
 
 #### Configuration Priority
 
-The AgentSkills Runtime uses the following priority order for configuration values (highest to lowest):
+The AgentSkills-runtime uses the following priority order for configuration values (highest to lowest):
 
 1. **Command-line Arguments** - Values passed via command-line flags (e.g., `--skill-path`)
 2. **Programmatic Settings** - Values set directly in code before loading .env

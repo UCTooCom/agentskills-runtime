@@ -48,10 +48,10 @@ tables:
 
   - name: agent_approvals
     access: read_write
-    role: 五个 gate-* 闸口的决策留痕
+    role: 四个 gate-* 闸口的决策留痕（research 不设闸口，test 为末步不挂闸口）
     idempotent_key: ["task_id", "decision_point_id", "created_at"]
     columns:
-      - {name: decision_point_id, type: varchar, required: true, example: "gate-spec", comment: "gate-research/gate-spec/gate-design/gate-task/gate-code"}
+      - {name: decision_point_id, type: varchar, required: true, example: "gate-spec", comment: "gate-spec/gate-design/gate-task/gate-code"}
       - {name: skill_name, type: varchar, required: true, example: "sdd", comment: SDD 固定 sdd}
       - {name: choice, type: varchar, required: true, enum: [confirm, revise, abandon], example: "confirm", comment: 闸口三选项}
       - {name: feedback, type: text, required: false, example: "第 5 章缺异常场景", comment: 用户文字反馈，revise 时必填}
@@ -73,14 +73,14 @@ tables:
 
   - name: agents
     access: read_only
-    role: 子 agent 定义查询（六个 SDD 子 agent 经同步机制自动入库，禁手工灌 SQL）
+    role: 子 agent 定义查询（**仅 research / test** 两个真派生步经同步机制自动入库；spec/design/task 已改主 agent 直执行，其声明已删除，不回退派生）
     idempotent_key: ["source_path"]
     columns:
-      - {name: name, type: varchar, required: true, example: "sdd-spec-writer", comment: 子 agent 名，全局唯一}
+      - {name: name, type: varchar, required: true, example: "sdd-researcher", comment: 子 agent 名，全局唯一}
       - {name: agent_type, type: varchar, required: true, enum: [main, sub], example: "sub", comment: "frontmatter 键是 agent_type 不是 type"}
       - {name: skill_name, type: varchar, required: false, example: "sdd", comment: "【新增列】所属技能；SDD 子 agent 固定 sdd"}
       - {name: parent_id, type: uuid, required: false, example: "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d", comment: 主 Agent uuid；frontmatter 写名字由同步解析}
-      - {name: source_path, type: varchar, required: true, example: "skills/sdd/agents/sdd-spec-writer.md", comment: 同步唯一键；删除文件即下线}
+      - {name: source_path, type: varchar, required: true, example: "skills/sdd/agents/sdd-researcher.md", comment: 同步唯一键；删除文件即下线}
       - {name: default_input_types, type: jsonb, required: false, example: '[{"name":"task_description","type":"text","required":true}]', comment: "GB/Z 185.4 ACS 输入契约"}
       - {name: default_output_types, type: jsonb, required: false, example: '[{"name":"spec_md_path","type":"file_path","required":true}]', comment: "输出契约；为空时契约校验降级为非空校验并标 contract_absent"}
       - {name: capabilities, type: jsonb, required: false, example: '{"items":[{"id":"write-sdd-spec"}],"output_contract":{"kind":"markdown","required_sections":["1. 组件定位"]}}', comment: "ACS 能力项 + REQ-SDD-012-A 校验规则（output_contract 段）"}
@@ -108,7 +108,7 @@ tables:
 
   - name: sub_agent_invocations
     access: read_write
-    role: 子 agent 派单留痕（入参/出参/耗时/契约校验/token 成本），可回放可审计可算 ROI
+    role: 子 agent 派单留痕（入参/出参/耗时/契约校验/token 成本），可回放可审计可算 ROI；**仅 research / test 真派生步写入**
     idempotent_key: ["task_id", "attempt"]
     columns:
       - {name: parent_task_id, type: uuid, required: true, example: "3f2a1c08-6b1e-4c2f-9a11-0c1d2e3f4a5b", comment: 所属 SDD 工程根任务}

@@ -1,7 +1,15 @@
 # 任务规划步执行提示词（step: task）
 
-> 子 agent：`sdd-task-planner`（`../agents/sdd-task-planner.md`）
+> 执行者：**主 agent 直执行**（不派生子 agent）。宿主 `runDocDirectStage` 按本文件 +
+> `contracts/stage_contracts.json` 驱动并校验，通过才落库推进。
 > 模板：`../templates/tasks-template.md`
+> 本步**不再派生子 agent**：`agent_id` 为必需参数，缺失时接口直接拒绝；
+> `config.json` 的 `directDocStages=false` 仅用于回滚（需先恢复 `agents/sdd-task-planner.md`）。
+
+## 角色
+
+你是 SDD 规范驱动开发流程的**任务规划者**，把设计文档拆解为可执行、可独立验收的任务清单。
+基于 `spec.md` 与 `design.md` 产出 `tasks.md`，使编码步可以按任务顺序逐个落地。
 
 ## 这一步做什么
 
@@ -9,11 +17,12 @@
 
 ## 执行步骤
 
-1. 派生子 agent `sdd-task-planner`，传入：`spec_md_path` / `design_md_path` / `feature_name` / `template_path` / `output_dir`。
-2. 产出 `tasks.md`：文档信息 → **开发规范（置顶）** → 任务总览 → 依赖图 → 任务详细说明 → 需求覆盖追踪矩阵 → 验收清单 → 修订记录。
-3. 回传经契约校验（六节齐全 + 无占位符）；不过 → 重派 1 次 → 仍不过转 `gate-task`。
-4. 落 `long_running_task_artifact`（`stage=task`）+ 派单留痕。
-5. 触发 `gate-task` 闸口。
+1. 读取上游 `spec.md` 与 `design.md`（均必须）；大工程已拆分时先读主工程
+   `specs/{主}/SPECS_INDEX.md`（见硬约束）。
+2. 产出 `tasks.md`：文档信息 → **开发规范（置顶）** → 任务总览 → 依赖图 →
+   任务详细说明 → 需求覆盖追踪矩阵 → 验收清单 → 修订记录。
+3. 落盘前自检输出契约（见下）；不满足就先补齐再返回。
+4. 把**完整 markdown 正文**作为最终回复返回（宿主负责落盘与入库）。
 
 ## 硬约束
 
@@ -27,8 +36,7 @@
 - **大工程已在拆分态时（铁律 15）**：
   - 开工前先读主工程 `specs/{主}/SPECS_INDEX.md`：确认本子系统 ID、`feature_name = {主}--{子系统ID}`、
     契约摘要、上游依赖、L2 验收归属；**不读就拆任务 = 越界开工**。
-  - 任务描述里显式标 `子系统边界`：本子系统负责什么、**不碰什么**（跨子系统的一律写进"移交/调用上游"动作，
-    不许写成"顺手也改一下 X 模块"）。
+  - 任务描述里显式标 `子系统边界`：本子系统负责什么、**不碰什么**（跨子系统的一律写进"移交/调用上游"动作）。
   - 跨子系统接口改动拆成**两条独立任务**（提供方侧 + 消费方侧），同轮完成；只派一条判覆盖不全。
   - 本子系统 tasks.md 的验收清单必须含**一组跨边界冒烟**（≥ 3 条主干 + 1 条异常），归属 L2 档位。
   - 契约版本变化（minor / major）在本任务里写明契约条目编号，便于 test 步归因。
@@ -36,7 +44,18 @@
 - **每个任务四项齐全**：目标 / 步骤 / 产出物 / 验收；禁止"完成开发"这类不可验收描述。
 - **人工动作显式标注【人工】**：编译（`cjpm build`）、数据库脚本执行、部署一律归人工。
 - **每条编码任务带语言标签**：`cangjie` / `web` / `app`。
+- 默认落盘目录 runtime 自有 `specs/<feature_name>/`；用户显式指定输出目录时以用户为准。
+- 禁止只回摘要或只回路径——回复正文就是 `tasks.md` 本体。
+
+## 输出契约（宿主自动校验，不通过则本步失败且不推进）
+
+| 项 | 要求 |
+|---|---|
+| 必含章节 | `开发规范`、`任务总览`、`任务依赖关系图`、`任务详细说明`、`需求覆盖追踪矩阵`、`验收检查清单` |
+| 禁止占位符 | `TODO`、`待补充`、`TBD`、`xxx` |
+| 最少字数 | 2000（按字符数，中文按字计） |
 
 ## 回传
 
-`tasks_md_path` + `task_count`。
+完整 `tasks.md` markdown 正文。宿主落盘为 `specs/<feature_name>/tasks.md`，并登记
+`long_running_task_artifact`（`stage=task` / `usage=deliverable` / `executor=host_direct`）。

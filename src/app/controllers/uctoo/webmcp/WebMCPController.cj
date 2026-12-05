@@ -25,6 +25,7 @@ import std.sync.{AtomicBool, Mutex}
 import f_util.UUID
 import std.collection.{HashMap, ArrayList}
 import std.convert.Parsable
+import magic.utils.getEnv
 
 /**
  * WebMCP WebSocket 控制器
@@ -204,13 +205,22 @@ public class WebMCPController {
         
         try {
             let (method, requestId) = parseMethodAndId(body)
+            // T-G1/T-G4：会话隔离键统一在此解析一次（通知与正式请求同源）。
+            // 客户端没传 sid 时不再落到全局固定键 webmcp-default —— 那正是
+            // 2026-11-22 多用户串号的根因（review §9 / D1）。
+            let (sessionId, sidMissing) = resolveSessionKey(body, req)
+            if (sidMissing && isStrictSessionEnabled()) {
+                LogUtils.error("[WebMCPController] 严格模式：客户端未提供 sessionId，返回 400 MISSING_SESSION_ID")
+                sendMissingSessionId(res)
+                return
+            }
             if (method.startsWith("notifications/")) {
                 LogUtils.info("WebMCP notification early return: ${method}, skipping protocol initialization")
                 // 通知不参与协议初始化，但 notifications/cancelled 必须落地到会话的取消标志，
                 // 否则前端点了「停止」后端 agent 仍会照常跑完（spec §4.3 / §5.2.1 规则 4）。
                 // 此前这里直接 return，取消信号被静默丢弃，是本条链路断掉的第一环。
                 // 这里在返回前把通知转交给会话绑定的 Protocol，复用其既有的取消处理。
-                dispatchNotificationToSession(body, _extractUserId(req))
+                dispatchNotificationToSession(body, _extractUserId(req), deriveUserKey(req), sessionId)
                 if (requestId.isSome()) {
                     let resultObj = JsonObject()
                     resultObj.put("success", JsonBool(true))
@@ -225,19 +235,20 @@ public class WebMCPController {
                 }
                 return
             }
-            
-            let sessionId = "webmcp-default"
+
+            // v1.5：SSE/回放通道使用前端独立 sessionId；protocol 实例仍按已认证用户隔离。
+            let protocolKey = deriveUserKey(req)
             // 从请求头或查询参数获取用户 ID（用于菜单数据查询）
             let userId = _extractUserId(req)
-            let protocol = if (_sessions.contains(sessionId)) {
-                let p = _sessions.get(sessionId).getOrThrow()
+            let protocol = if (_sessions.contains(protocolKey)) {
+                let p = _sessions.get(protocolKey).getOrThrow()
                 // 已存在会话也更新用户上下文（确保菜单数据基于当前用户）
                 _initProtocolInfrastructure(p, sessionId, userId)
                 p
             } else {
                 let p = WebMCPProtocol(_skillManager, _chatModel, getMainAgentDef())
                 _initProtocolInfrastructure(p, sessionId, userId)
-                _sessions.add(sessionId, p)
+                _sessions.add(protocolKey, p)
                 p
             }
             
@@ -286,19 +297,19 @@ public class WebMCPController {
      * WebSocketSessionManager.cancelAgent），不消费其返回值——
      * 通知该返回什么由调用方按 HTTP 层语义决定，协议层不参与。
      *
-     * 会话 ID 固定 "webmcp-default"，与本控制器其余分支保持一致，
-     * 保证取消标志打在同一个会话上（真流式分支读的是同一个 _sessionId）。
+     * v1.5：SSE 会话 ID 使用前端在通知体里携带的 sessionId（与 completion 同源），
+     * protocol 实例键仍按已认证用户隔离（protocolKey = deriveUserKey(req)）。
+     * 这样「停止」取消标志打在该用户、该浏览器实例的 protocol 会话上，不串到并发的另一路。
      */
-    private func dispatchNotificationToSession(body: String, userId: String): Unit {
-        let sessionId = "webmcp-default"
-        let protocol = if (_sessions.contains(sessionId)) {
-            let p = _sessions.get(sessionId).getOrThrow()
+    private func dispatchNotificationToSession(body: String, userId: String, protocolKey: String, sessionId: String): Unit {
+        let protocol = if (_sessions.contains(protocolKey)) {
+            let p = _sessions.get(protocolKey).getOrThrow()
             _initProtocolInfrastructure(p, sessionId, userId)
             p
         } else {
             let p = WebMCPProtocol(_skillManager, _chatModel, getMainAgentDef())
             _initProtocolInfrastructure(p, sessionId, userId)
-            _sessions.add(sessionId, p)
+            _sessions.add(protocolKey, p)
             p
         }
         protocol.handleMessage(body)
@@ -351,12 +362,21 @@ public class WebMCPController {
         // 解析方法和 ID
         let (method, requestId) = parseMethodAndId(body)
 
+        // T-G1/T-G4：真流式分支同样必须先解析会话隔离键，
+        // 且与 handleStreamableHttp 走**完全相同**的派生规则（否则两个入口落不同槽）。
+        let (sessionId, sidMissing) = resolveSessionKey(body, req)
+        if (sidMissing && isStrictSessionEnabled()) {
+            LogUtils.error("[WebMCPController] 严格模式：客户端未提供 sessionId，返回 400 MISSING_SESSION_ID")
+            sendMissingSessionId(res)
+            return
+        }
+
         // notifications/* 方法提前返回（非流式，无需劫持连接）
         if (method.startsWith("notifications/")) {
             LogUtils.info("WebMCP real stream notification early return: ${method}")
             // 与 handleStreamableHttp 对齐：notifications/cancelled 必须先落到会话的
             // 取消标志上，否则真流式分支里正在跑的 agent 收不到停止信号。
-            dispatchNotificationToSession(body, _extractUserId(req))
+            dispatchNotificationToSession(body, _extractUserId(req), deriveUserKey(req), sessionId)
             if (requestId.isSome()) {
                 let resultObj = JsonObject()
                 resultObj.put("success", JsonBool(true))
@@ -372,19 +392,21 @@ public class WebMCPController {
             return
         }
 
-        // 获取会话 ID 和用户 ID
-        let sessionId = "webmcp-default"
+        // 获取 SSE 会话 ID、protocol 实例键和用户 ID
+        // v1.5：SSE 键取前端独立 sessionId；protocol 按已认证用户分实例，避免 _userId 被后到请求覆盖。
+        // sessionId 已在上面由 resolveSessionKey 统一解析（含请求头 / 身份派生兜底）。
+        let protocolKey = deriveUserKey(req)
         let userId = _extractUserId(req)
 
         // 初始化或获取 protocol 实例
-        let protocol = if (_sessions.contains(sessionId)) {
-            let p = _sessions.get(sessionId).getOrThrow()
+        let protocol = if (_sessions.contains(protocolKey)) {
+            let p = _sessions.get(protocolKey).getOrThrow()
             _initProtocolInfrastructure(p, sessionId, userId)
             p
         } else {
             let p = WebMCPProtocol(_skillManager, _chatModel, getMainAgentDef())
             _initProtocolInfrastructure(p, sessionId, userId)
-            _sessions.add(sessionId, p)
+            _sessions.add(protocolKey, p)
             p
         }
 
@@ -799,7 +821,9 @@ public class WebMCPController {
             }
             """
         
-        LogUtils.debug("WebMCP remote response: ${responseJson}")
+        // 脱敏（AC-P1-5）：responseJson 含 remoteUrl 里的连接 token，禁止整段回显到日志。
+        // 调试取证改记 sessionId / 指纹 / 过期时间，业务响应体本身不变。
+        LogUtils.debug("WebMCP remote response generated, sessionId=${sessionId}, tokenLen=${token.size}, tokenFingerprint=${token.hashCode().toString()}, expiresAt=${expiresAt}")
         
         res.status(200)
            .header("Content-Type", "application/json")
@@ -1030,8 +1054,16 @@ public class WebMCPController {
            .header("Access-Control-Allow-Methods", "GET, OPTIONS")
            .header("Access-Control-Allow-Headers", "*")
 
-        let sidOpt = req.queryParam("sessionId")
-        let sessionId = if (let Some(s) <- sidOpt) { s } else { "webmcp-default" }
+        // T-G2：/events 与 POST 必须落到**同一个**会话槽，否则回放缓冲与实时事件对不上号。
+        // 旧实现自行 `?? "webmcp-default"`，与 POST 的派生规则各走各的 ——
+        // 2026-11-22 事故里两个用户的回放缓冲因此互串（review §9 / D1、D3）。
+        // 这里复用与 POST 完全相同的派生函数（含 Mcp-Session-Id 头与身份派生兜底）。
+        let (sessionId, sidMissing) = resolveSessionKey("", req)
+        if (sidMissing && isStrictSessionEnabled()) {
+            LogUtils.error("[WebMCPController] 严格模式：/events 未提供 sessionId，返回 400 MISSING_SESSION_ID")
+            sendMissingSessionId(res)
+            return
+        }
 
         var lastEventId: Int64 = 0
         let lastOpt = req.queryParam("lastEventId")
@@ -1144,6 +1176,200 @@ public class WebMCPController {
                    .header("Content-Type", "application/json")
                    .json("{\"error\":\"Events replay requires a hijackable connection\"}")
         }
+    }
+
+    /**
+     * 会话隔离键（sid）来源标记。
+     *
+     * 用途有二：
+     *   1. 兜底时 WARN 输出，定位「到底是谁没传 sid」；
+     *   2. 严格模式判定——只有 body / header / params / query 四个来源才算
+     *      「客户端确实提供了 sid」；identity（身份派生）与 fallback（未认证兜底）
+     *      都属于「客户端没提供」，严格模式下必须拒绝。
+     */
+    public static let SID_SOURCE_BODY: String = "body"
+    public static let SID_SOURCE_HEADER: String = "header"
+    public static let SID_SOURCE_PARAMS: String = "params"
+    public static let SID_SOURCE_QUERY: String = "query"
+    public static let SID_SOURCE_IDENTITY: String = "identity"
+    public static let SID_SOURCE_FALLBACK: String = "fallback"
+
+    /**
+     * 严格模式开关：环境变量 `WEBMCP_STRICT_SESSION`。
+     *
+     * 开（1 / true / on / yes）→ 客户端未提供 sid 时直接 400 `MISSING_SESSION_ID`；
+     * 关（默认，兼容期）→ 已认证落 `u:{userId}`（同用户级共享，绝不跨用户），
+     * 未认证落 `webmcp-default`，两者都打 WARN 并计入可观测日志。
+     */
+    private func isStrictSessionEnabled(): Bool {
+        match (getEnv("WEBMCP_STRICT_SESSION")) {
+            case Some(v) => isTruthyEnvFlag(v)
+            case None => false
+        }
+    }
+
+    /**
+     * 环境变量布尔判定（仅识别 1/true/on/yes，兼容大小写与首尾空白）。
+     */
+    private func isTruthyEnvFlag(raw: String): Bool {
+        let t = raw.trimAscii().toAsciiLower()
+        t == "1" || t == "true" || t == "on" || t == "yes"
+    }
+
+    /**
+     * 标识符脱敏（仅用于日志取证）。
+     *
+     * 只输出 hashCode，**绝不打印原始 userId / token / accessToken**。
+     * 目的是让「同一次会话在日志里能对上号」，而不是泄露身份。
+     */
+    private func maskIdentifier(raw: String): String {
+        if (raw.isEmpty()) {
+            return "none"
+        }
+        raw.hashCode().toString()
+    }
+
+    /**
+     * 从 JSON 对象取顶层 `sessionId`（非空才有效）。
+     */
+    private func topLevelSessionId(obj: JsonObject): String {
+        jsonStringValue(obj.get("sessionId"))
+    }
+
+    /**
+     * 从 JSON 对象取 `params.sessionId`（非空才有效）。
+     */
+    private func paramsSessionId(obj: JsonObject): String {
+        if (let Some(p) <- obj.get("params")) {
+            if (p is JsonObject) {
+                return jsonStringValue(p.asObject().get("sessionId"))
+            }
+        }
+        return ""
+    }
+
+    /**
+     * 会话隔离键解析（v1.9 / T-G1 / T-C1）。
+     *
+     * 取值优先级（定稿，**缺一不可地按序命中即返回**）：
+     *   1. body 顶层 `sessionId`
+     *   2. `Mcp-Session-Id` 请求头（标准 MCP 会话头，多端契约）
+     *   3. body `params.sessionId`
+     *   4. query `sessionId`
+     *   5. 已认证身份派生 `u:{userId}` —— **绝不跨用户**
+     *   6. 未认证兜底 `webmcp-default` —— 全局固定键，仅未认证请求可用
+     *
+     * 2026-11-22 真并发事故（review §9 / D1）根因：旧实现缺第 2、5 两级，
+     * 客户端一旦传空 sid 就回退全局常量 `webmcp-default`，两个不同用户的请求
+     * 因此落进同一个事件桥槽与回放缓冲 → 正文/思维链互相串。
+     *
+     * 返回：(会话键, 来源标记)。
+     */
+    private func deriveSessionKeyDetailed(body: String, req: HttpRequest): (String, String) {
+        var bodySid = ""
+        var paramsSid = ""
+        try {
+            let jsonValue = JsonValue.fromStr(body)
+            if (jsonValue is JsonObject) {
+                let obj = jsonValue.asObject()
+                bodySid = topLevelSessionId(obj)
+                paramsSid = paramsSessionId(obj)
+            } else if (jsonValue is JsonArray) {
+                // 批量请求：取首项（与 parseMethodAndId 的口径保持一致）
+                let arr = jsonValue.asArray()
+                if (arr.size() > 0) {
+                    if (let Some(item) <- arr.get(0)) {
+                        if (item is JsonObject) {
+                            let obj = item.asObject()
+                            bodySid = topLevelSessionId(obj)
+                            paramsSid = paramsSessionId(obj)
+                        }
+                    }
+                }
+            }
+        } catch (_: Exception) {}
+
+        if (!bodySid.isEmpty()) {
+            return (bodySid, WebMCPController.SID_SOURCE_BODY)
+        }
+        // 标准 MCP 会话头。http_lib 的 header() 大小写敏感（DeserializeUserMiddleware
+        // 对 Authorization / authorization 各试一次即为证），故两种写法都试。
+        if (let Some(h) <- req.header("Mcp-Session-Id")) {
+            if (!h.isEmpty()) {
+                return (h, WebMCPController.SID_SOURCE_HEADER)
+            }
+        }
+        if (let Some(h) <- req.header("mcp-session-id")) {
+            if (!h.isEmpty()) {
+                return (h, WebMCPController.SID_SOURCE_HEADER)
+            }
+        }
+        if (!paramsSid.isEmpty()) {
+            return (paramsSid, WebMCPController.SID_SOURCE_PARAMS)
+        }
+        if (let Some(s) <- req.queryParam("sessionId")) {
+            if (!s.isEmpty()) {
+                return (s, WebMCPController.SID_SOURCE_QUERY)
+            }
+        }
+        // 身份派生兜底：同一用户的不同请求最坏共享一个槽，但**绝不跨用户**。
+        let userKey = deriveUserKey(req)
+        if (!userKey.isEmpty()) {
+            return (userKey, WebMCPController.SID_SOURCE_IDENTITY)
+        }
+        // 未认证兜底：全局固定键。跨用户风险仍在，故必须打 WARN 且受严格模式约束。
+        return ("webmcp-default", WebMCPController.SID_SOURCE_FALLBACK)
+    }
+
+    /**
+     * 会话隔离键解析 + 兜底可观测性（v1.9 / T-G1 / T-G4）。
+     *
+     * 返回：(会话键, 客户端是否未提供 sid)
+     * - 落到 identity / fallback 即视为「客户端未提供 sid」，打 WARN，
+     *   输出 sidSource 与脱敏 userIdHash，**不打印 token / 原始 userId**。
+     */
+    private func resolveSessionKey(body: String, req: HttpRequest): (String, Bool) {
+        let (key, source) = deriveSessionKeyDetailed(body, req)
+        let missing = (source == WebMCPController.SID_SOURCE_IDENTITY || source == WebMCPController.SID_SOURCE_FALLBACK)
+        if (missing) {
+            let userKey = deriveUserKey(req)
+            LogUtils.warn("[WebMCPController] 会话隔离键缺失，已兜底: sidSource=${source}, userIdHash=${maskIdentifier(userKey)}, strict=${isStrictSessionEnabled()}")
+        }
+        (key, missing)
+    }
+
+    /**
+     * 严格模式下缺 sid 的统一响应（400 / MISSING_SESSION_ID）。
+     */
+    private func sendMissingSessionId(res: HttpResponse): Unit {
+        res.status(400)
+           .header("Content-Type", "application/json")
+           .send("{\"error\":\"MISSING_SESSION_ID\",\"message\":\"sessionId is required: body.sessionId / Mcp-Session-Id header / params.sessionId / query.sessionId\"}")
+    }
+
+    private func jsonStringValue(v: ?JsonValue): String {
+        if (let Some(value) <- v) {
+            if (value is JsonString) {
+                return value.asString().getValue()
+            }
+        }
+        return ""
+    }
+
+    /**
+     * v1.4：从验签后的 req.locals["userId"] 派生 protocol 实例键（`u:{userId}`）。
+     * 直读 locals，不走 query/header 降级——客户端自报的 userId 不得污染实例归属。
+     * 无已认证用户时返回空串，交由上层鉴权拦截。
+     */
+    private func deriveUserKey(req: HttpRequest): String {
+        if (let Some(u) <- req.getLocals("userId")) {
+            if (let Some(userId) <- (u as String)) {
+                if (!userId.isEmpty()) {
+                    return "u:" + userId
+                }
+            }
+        }
+        return ""
     }
 
     /**

@@ -130,7 +130,3 @@ cjpm run --skip-build --name magic.plugin.tools.pluginuninstall --run-args "--na
 
 `{"changed_files": [...], "verify_passed": true|false, "language": "cangjie|web|app"}`；失败时附失败项清单。
 拆分态追加：`{"subsystem_id": "...", "contract_version": "v1|v1+", "out_of_scope": [...]}`。
-
-## 回传
-
-`{"changed_files": [...], "verify_passed": true|false, "language": "cangjie|web|app"}`；失败时附失败项清单。

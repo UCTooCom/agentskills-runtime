@@ -8,9 +8,9 @@ import magic.app.core.log.{Logger, LoggerFactory}
 import magic.log.LogUtils
 import magic.app.routes.uctoo.uctoo_user.UctooUserAuthRoute
 import magic.app.controllers.uctoo.uctoo_user.UctooUserAuthController
-import magic.app.services.uctoo.{UctooUserService, UctooSessionService, UserHasRolesService, UctooRoleService, RoleHasPermissionService, PermissionsService, SmsLogService}
+import magic.app.services.uctoo.{UctooUserService, UctooSessionService, UserHasRolesService, UctooRoleService, RoleHasPermissionService, PermissionsService, SmsLogService, AuthorizeUtil}
 import magic.app.middlewares.auth.{DeserializeUserMiddleware, RequireUserMiddleware}
-import magic.app.utils.auth.{JWTUtil, BcryptUtil, CookieUtil, AuthorizeUtil}
+import magic.app.utils.auth.{JWTUtil, BcryptUtil, CookieUtil}
 import magic.app.routes.uctoo.mcp.McpRoute
 import magic.app.controllers.uctoo.mcp.McpController
 import magic.core.skill.SkillManager

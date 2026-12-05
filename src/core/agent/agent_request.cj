@@ -68,6 +68,22 @@ public class AgentRequest {
     public let lrtTaskId: Option<String>
 
     /**
+     * 工具调用超时的执行档位标记（2026-11-29）。
+     *
+     * 与步数预算分档（normal / chat / lrt）同构：不同入口的合法工具耗时差异很大，
+     * L2 的工具超时兜底需要按档位取不同上限，否则聊天里一次合法的长构建会被
+     * 普通档的 120s 提前砍掉（见 Config.toolInvokeTimeoutFor）。
+     *
+     * - Some("chat")：WebMCP 聊天主入口；
+     * - Some("lrt")：长程任务回合；
+     * - None：普通档（子 agent / 内部执行）。
+     *
+     * 注意：LRT 档同时可由 lrtTaskId 非空推导，两个信号不一致时以 lrtTaskId 为准
+     * （回合语义更具体）。本字段是显式声明位，供聊天入口使用。
+     */
+    public let toolInvokeTier: Option<String>
+
+    /**
      * 本轮附件的解析摘要（工程 `specs/multimodal-native-chat`，host-attach-core）。
      * 由 WebMCPProtocol 在调度完附件解析后填充，随请求透传给持久化层，
      * 用于把附件元数据写入 `agent_messages.attachments` 列。无附件时为 None。
@@ -80,6 +96,7 @@ public class AgentRequest {
                 verbose!: Bool = false,
                 maxTool!: Int64 = 10,
                 lrtTaskId!: Option<String> = None,
+                toolInvokeTier!: Option<String> = None,
                 images!: ArrayList<String> = ArrayList<String>(),
                 files!: ArrayList<Attachment> = ArrayList<Attachment>(),
                 attachmentSummary!: Option<AttachmentSummary> = None<AttachmentSummary>) {
@@ -89,6 +106,7 @@ public class AgentRequest {
         this.verbose = verbose
         this.maxTool = maxTool
         this.lrtTaskId = lrtTaskId
+        this.toolInvokeTier = toolInvokeTier
         this.images = images
         this.files = files
         this.attachmentSummary = attachmentSummary
@@ -157,6 +175,7 @@ public class AgentRequest {
                          verbose!: Option<Bool> = None,
                          maxTool!: Option<Int64> = None,
                          lrtTaskId!: Option<String> = None,
+                         toolInvokeTier!: Option<String> = None,
                          images!: Option<ArrayList<String>> = None,
                          files!: Option<ArrayList<Attachment>> = None,
                          attachmentSummary!: Option<AttachmentSummary> = None): AgentRequest {
@@ -167,6 +186,7 @@ public class AgentRequest {
             verbose: verbose ?? this.verbose,
             maxTool: maxTool ?? this.maxTool,
             lrtTaskId: lrtTaskId ?? this.lrtTaskId,
+            toolInvokeTier: toolInvokeTier ?? this.toolInvokeTier,
             images: images ?? this.images,
             files: files ?? this.files,
             attachmentSummary: attachmentSummary ?? this.attachmentSummary

@@ -1,4 +1,4 @@
-﻿// AgentSkills Runtime UniApp SDK Constants
+﻿// AgentSkills-runtime UniApp SDK Constants
 // 常量定义
 
 // 默认配置

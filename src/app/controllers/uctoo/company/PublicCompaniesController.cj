@@ -238,15 +238,37 @@ public class PublicCompaniesController {
     }
 
     /// 将 Any 类型转换为 String
+    ///
+    /// ## 两种形态都要认（上游 f_orm 修复后的必然结果）
+    ///
+    /// f_orm 上游 commit `9e3dc502` 让 `toMap()` 按 `ColumnInfo.nullable` 选访问器：
+    /// 可空列走 `getOrNull<T>()`。而 **PostgreSQL 协议不携带列级 NOT NULL 约束**
+    /// （`RowDescription` 没有这一项），故我们的驱动对所有列一律上报
+    /// `nullable = true`（见 `libs/pgsql-driver/src/value.cj`）。
+    /// ⇒ map 里的值**一律是 `Option<T>`**，不再是裸 `String`。
+    ///
+    /// 这里**不能用 `v as String`**：仓颉的 `as` 对不匹配的 `Any` 会抛
+    /// `TypeCastException`，而 `Option<String>` 与 `String` 不匹配 ⇒ 直接 500。
+    /// 故改成模式匹配逐层拆包。
     private func anyToString(val: ?Any, default: String): String {
         match (val) {
             case Some(v) =>
-                let strOpt = v as String
-                if (let Some(s) <- strOpt) { return s }
-                let intOpt = v as Int64
-                if (let Some(i) <- intOpt) { return i.toString() }
-                return default
-            case None => return default
+                match (v) {
+                    case s: String => s
+                    case o: Option<String> =>
+                        match (o) {
+                            case Some(s) => s
+                            case None => default
+                        }
+                    case i: Int64 => i.toString()
+                    case o: Option<Int64> =>
+                        match (o) {
+                            case Some(i) => i.toString()
+                            case None => default
+                        }
+                    case _ => default
+                }
+            case None => default
         }
     }
 }

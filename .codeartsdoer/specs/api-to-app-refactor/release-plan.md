@@ -1,4 +1,4 @@
-# AgentSkills Runtime 版本更新方案
+# AgentSkills-runtime 版本更新方案
 
 ## 当前状态分析
 

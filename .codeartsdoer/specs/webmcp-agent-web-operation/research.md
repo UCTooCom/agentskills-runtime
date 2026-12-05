@@ -260,3 +260,188 @@ SKILL.md 中补充页面目标边界：
 2. 参考实现的执行位置在浏览器，UCToo 的执行位置在后端，**这一跳必须自己实现**，参考实现给不了答案。
 3. 官方已明确 `document.modelContext` 是现行标准，`src/mcp-servers/` 的 WebMcpServer 模式应收敛。
 4. 指令下行通道建议复用 MCP 传输（方案 B），避免重蹈 v19 的 "Empty request body"。
+
+---
+
+## 7. 2026-11-23 研究追加：B 方案验证 + 零插件 PC 客户端路径
+
+### 7.1 B 方案验证结论：当前不成立，断点在前端工具上报
+
+**B 方案定义**（本工程 §4 / design 决策 1）：复用 MCP 传输做 tool_call 下推，
+让 agent 直接调用页面已注册工具（`navigate_url`、`query-entity-list` 等），不走 webmcp-cli/CDP。
+
+**验证方法**：只读代码链路 + 运行日志实证（未改代码、未编译）：
+
+| 检查项 | 结果 | 证据 |
+|---|---|---|
+| 后端 `tools/register` 处理 | ✅ 存在 | `WebMCPProtocol.cj:950-1081` |
+| 后端 `addFrontendTool` 注入 agent | ✅ 存在 | `WebMCPProtocol.cj:1076/1081`、`skill_aware_agent.cj:173` |
+| 后端 `getTools()` 合并前端工具 | ✅ 存在 | `WebMCPProtocol.cj:634-645` |
+| `FrontendToolRegistry` 实现 | ✅ 存在 | `src/tool/webmcp/FrontendToolRegistry.cj:59` |
+| 运行时 `tools/list` 响应 | ✅ 75 个工具 | 日志 L3871 / L9685（但无页面工具） |
+| 前端 `tools/register` 调用代码 | ✅ 存在 | `useWebmcpChatRuntime.ts:364-381` |
+| **前端 `tools/register` 实际发出** | ❌ **0 次** | 日志 grep 0 命中；`createMcpServer()` 主应用从未调用 |
+| 前端 `createMcpServer()` 调用 | ❌ 缺失 | 仅 doc-ai demo 包调用；`App.vue`/`main.ts` 无 |
+| agent 实际工具清单 | 仅内置 | 日志仅 `cli_execute`/`file_read`/`python_execute`；`navigate_url` 仅在思考链出现 |
+
+**结论**：B 方案的后端 3/3 就绪、前端执行器就绪，但**上报源头断了**：
+`mcp-servers/index.ts:33 createMcpServer()` 从未在主应用启动链调用 → `registeredTools` Map 为空 →
+`useWebmcpChatRuntime.ts:367` 的 `if (!tools.length) return` 直接早退 → `tools/register` 永不发出。
+
+> **2026-11-23 修复（T-014，已编码待实测）**：在 App.vue 启动链补 `createMcpServer()` + 独立 `reportFrontendTools()`，
+> 让 `tools/register` 在启动期即上报（后端注册表全局单例，一次覆盖两个入口）。详见 tasks.md T-014。未编译、未实测。
+
+这是**设计阶段 T-005 状态"进行中"的具体卡点**，不是新缺陷。修复 B 的最小改动即调用 `createMcpServer()`：
+1. `main.ts` 或 `App.vue` onMounted 中 `await createMcpServer()`（建立 serverTransport + 注册业务工具）
+2. 确认 `client.connect({agent:true, builtin:true, clientTransport})` 使用同一 transport（App.vue:425 现有 connect 需传入 `clientTransport`）
+3. 重编 web 后验证日志出现 `tools/register` 且 `tools/list` 返回数 >75、含 `query-entity-list`
+
+### 7.2 零插件 PC 客户端路径（用户诉求：只装 PC 客户端，不装浏览器扩展）
+
+用户明确诉求"零插件、装个 PC 客户端就能用 WebMCP 操作已登录页面"。三处文档 + pc-client 代码核对：
+
+**现成资产**：
+- PC 客户端已是 Electron 42 + Vue 3，构建把 web-admin 完整打进 `resources/web-admin/`，主进程 `WebAdminServer`
+  （`electron/modules/webadmin-server.ts`）在 `localhost:3031` 托管，渲染进程 `<iframe>` 加载（pc_desktop_client spec §959-986）
+- web-admin `main.ts:1,20` 已调 `initializeBuiltinWebMCP()`，polyfill 自注入、**无扩展依赖**
+- 页面工具用 `registerTool + route` 注册到 `navigator.modelContext`（App.vue:460/485/569）
+- `PcClientInstallerIntegration` 已把 runtime/PostgreSQL/seed 打进安装包，仓颉 `ucInstaller.exe` 零配置安装
+- OpenTiny 官方 `next-sdk.md` 确认 `initializeBuiltinWebMCP()` + `type:'builtin'` 无扩展路径成立
+
+**三条零插件路径**（详见 `chat-transport-unified-v1/test-report.md §14.2`）：
+
+| 路径 | 做法 | 改动量 | 前提 / 与 7.1 的关系 |
+|---|---|---|---|
+| **B 工具直连（先验证）** | agent 直接调页面注册工具，不走浏览器操作 | 无（若已暴露） | ⚠️ 7.1 验证结果：**当前不成立**，需先补 `createMcpServer()` 调用 |
+| **A CDP 桥接内嵌页** | Electron 开 CDP 端口，CLI 连它而非另起 Chrome | CLI 零改动（已支持 `WEBMCP_CDP_PORT`），改 PC 开关 + 护栏 | ① iframe 非独立 target，可能需升级 `WebContentsView`；② 仍需 7.1 的 `tools/register` 修复才能让 agent 有工具 |
+| **C 内置桥接** | Electron 复刻扩展 WebSocket bridge | 中（维护自有协议） | 最彻底但工作量最大 |
+
+**关键洞察**：零插件解决的是 7.2 的"浏览器靶子错"（CDP 独立实例 → 内嵌已登录页），
+但**不能自动修复 7.1 的前端上报断链**。两条断链独立，需分别处理。
+
+**推进顺序建议**：
+1. 先补 `createMcpServer()` 调用（7.1 最小改动），让 B 方案成立 —— 这是所有路径的共性前置
+2. B 通后再按 A 做 PC 客户端 CDP 桥接（如用户坚持零插件形态）
+3. C 作备选
+
+### 7.3 对原研究结论第 4 条的更新
+
+原 §6 结论 4「指令下行通道建议复用 MCP 传输（方案 B）」**仍然成立**，但需补充：
+方案 B 的前提（前端工具已上报、agent 能看到工具）在 2026-11-23 验证中**尚未满足**，
+必须先打通 `createMcpServer()` → `tools/register` → `addFrontendTool` 这条上报链，方案 B 的"下推"才有意义。
+
+---
+
+## 8. 2026-11-23 第二轮：上报源应从 Map 换成 modelContext
+
+### 8.1 实测事实
+
+补了 `createMcpServer()` 的重编版本（dist 09:15）在 09:23 启动后，runtime 日志依旧
+`tools/register` 0 次；agent 继续走 9222 独立 Chrome（`webmcp_operation_fail2.png`），
+并在回答中明确 `tools/list` 无 `navigate_url`（`webmcp_operation_fail3.png`、日志 :3007）。
+
+### 8.2 注册表对照（关键架构事实）
+
+| 注册表 | 写入方 | 读取方 | 是否能被 agent 执行 |
+|---|---|---|---|
+| `mcp-servers/index.ts` 的 `registeredTools` Map | `createMcpServer()` 里 `registerXxxTools(server)` → `server.registerTool` 重写版 | `getRegisteredToolsForBackend()` → `tools/register` | ❌ 只是描述副本，无执行器 |
+| `document.modelContext`（polyfill） | `initializeBuiltinWebMCP()`、`registerAgentTool`、`registerPageTool`、`registerPageAgentTool`、entity-table 页面挂载 | `tool-executor.ts` 的 `findDescriptor()` + `executeTool()` | ✅ 唯一真正可执行源 |
+
+T-014 把"描述副本"当成了上报源；即便 Map 填上了，若其中工具没有同步进 modelContext，
+后端下发 `tools/call` 后前端执行器也找不到描述符。正确做法是**以 modelContext 为上报源**，
+Map 仅用于补充 `route` 元数据。
+
+### 8.3 修正后的上报时序（T-016）
+
+```
+main.ts: initializeBuiltinWebMCP()          ← polyfill 就位
+App.vue onMounted:
+  registerAgentTool × 3 → document.modelContext
+  initializePageTool()  → document.modelContext (page-agent-tool)
+  reportFrontendTools('startup')            ← 不等 createMcpServer，直接 getTools() 上报
+  createMcpServer() 后台补全 → reportFrontendTools('after-createMcpServer')
+  startToolExecutor()
+  mc.addEventListener('toolschanged')       ← entity-table 等页面工具挂载时重报
+  watch(userStore.username)                 ← 登录后重报（启动期通常无 token）
+```
+
+### 8.4 对路径选择的影响
+
+- B 方案仍应优先验证；本轮未通过是**前置未满足**，不是 B 的架构否决。
+- T-015（PC CDP 桥接）仍解决"必须导航时的靶子"问题，但与 B 解耦：
+  B 通了之后，若 agent 仍需操作未适配页面（PageTool），才需要 T-015。
+
+---
+
+## 9. 第三轮实测：B 前置已通，断点转移到 tool_call 下行消费
+
+### 9.1 实测结论表
+
+| 环节 | 2026-11-23 21:41 日志证据 | 判定 |
+|---|---|---|
+| 前端上报 `tools/register` | 2 次，各 23 工具；`Registered frontend tool` / `Synced ... to Agent ToolManager` 齐全 | ✅ 通（T-016 关闭） |
+| agent 发现工具 | `tools/list returning 97 tools`（原 75 + 23 去重后） | ✅ 通 |
+| agent 选择工具 | 直接调 `page-agent-tool` / `query-entity-list`，**不再**启动 9222 Chrome | ✅ 通 |
+| 后端下发指令 | `tool_call pushed`，`SSEConnectionManager.pushMessage` 返回 true | ✅ 通 |
+| 前端接收并执行 | 0 次 `tool-result request received`，4 次 120s 超时 | ❌ 断 |
+| 会话隔离 | demo/test1 两用户各自问答成功，无串号 | ✅ 通 |
+
+### 9.2 两条 SSE 通道的分工（本轮澄清）
+
+| 通道 | 端点 | 后端写入方 | 前端消费方 | 实际状态 |
+|---|---|---|---|---|
+| 遥控/旧工具通道 | `/api/v1/uctoo/webmcp/sse` | `SSEConnectionManager` | `App.vue:connectSSE()` | **0 连接**，依赖 `client.connect()` 返回 sessionId，本轮为空 |
+| 可重连事件通道 | `/api/v1/uctoo/webmcp/events` | `SSEConnectionManager`（`tool_call` / `lrt_event` / turn 帧） | `useLrtEvent.ts`（EventSource）、`eventStream.ts`（fetch） | 49 次订阅，但两处都只处理 `lrt_event` |
+
+`WebMCPToolHelper` 写的是后者，前端监听的是前者 ⇒ 指令落空。
+注意 `SSEEventBridge` 另有 `tool-call-start` / `tool-call-end` 帧（用于 UI 展示，toolCallId 由 bridge 生成），
+与 `WebMCPToolHelper` 的 `tool_call`（callId 由 helper 生成、需回传 /tool-result）是**两套事件**，
+不可混为一谈；T-017 只接后者。
+
+### 9.3 T-017 方案
+
+新增 `webmcp/tool-call-bridge.ts`：把 `tool_call` 的 `{callId, toolName, arguments, route}`
+转成 window 消息 `next-sdk:tool-call`，由 `tool-executor.ts` 按 name 从 `document.modelContext`
+取描述符执行，结果经 `App.vue:handleToolResponse` POST `/tool-result`。
+在 `useLrtEvent.ts` 与 `eventStream.ts` 两个 `/events` 消费端都接入，桥内按 callId 去重
+（有界 Set），避免同一帧被两条订阅重复执行。`App.vue` 的旧 `/sse` 处理器也改走同一桥，
+防止将来 `/sse` 恢复时重复投递。
+
+---
+
+## 10. polyfill 事件面与页面工具的注册时机（第四轮）
+
+### 10.1 事件对象对照（读 `@mcp-b/webmcp-polyfill/dist/index.js` 得出）
+
+| 对象 | `registerTool` 后派发 | 谁能收到 |
+|---|---|---|
+| `navigator.modelContext`（主 context，经 `initializeBuiltinWebMCP` 挂到 `document.modelContext`） | `toolchange` | 监听主 context 的 `toolchange` |
+| `navigator.modelContextTesting`（testingShim） | `toolchange` + `toolschanged` | 监听 testingShim 的 `toolschanged` |
+
+T-016 的 App.vue 监听的是 `document.modelContext` 的 `toolschanged` —— 主 context 上**不发这个事件**。
+这解释了为什么启动期已有工具能上报，而路由切换后新注册的工具永远不重报。
+
+### 10.2 两个页面工具的实现差异
+
+| 维度 | entity-table | crontab-table（修复前） |
+|---|---|---|
+| `registerPageTool` 调用 | 有 `tools` 元数据 | 只有 handlers，无元数据 |
+| 模糊过滤 | `link` 用 equals（但 agent 用 `contains` 走页面 UI） | 只有 equals，没有 `name_contains` |
+| 返回内容 | 拼出 `rows` JSON + total | 仅"查询成功，页码 X" |
+| 注册时机 | 启动首轮上报前（`query-entity-list` 已在清单） | 用户切换路由后才注册，且无重报 |
+
+### 10.3 对方案的影响
+
+- T-017 已实测闭环，无需再改下行通道；剩余问题全部落在"工具元数据与重报时机"。
+- Crontab 仍是 skill 文案里"人类式操作"的推荐演示场景，`query-crontab-list` 补齐元数据
+  是为了让工具清单完整、可排错，并未改变"优先用 `page-agent-tool` 操作界面"的产品约定。
+- `navigate_url` 需要在命中 404 时重建动态路由重试，否则 agent 会在错误页面上继续推理。
+
+### 10.4 B 方案验证结论（2026-11-24 收敛）
+
+T-018 实测通过后，B 方案（agent 在已登录页面直接调用前端工具）验证闭环：
+Chrome/Edge 任意角色均可完成 WebMCP 页面操作，无需浏览器扩展、无需另起 9222 独立 Chrome。
+
+结论更新：此前"createMcpServer 未调用 / 上报源选错 / 下行通道断 / 重报时机错 / 工具契约缺"
+五层断链已逐层关闭。剩余 T-015（PC 零插件）不再是"让 agent 能操作已登录页面"的必要条件，
+而是"把该能力搬进 PC 客户端内嵌 web-admin"的载体问题；`agent-rbac-delegation-v1` 为独立后续工程。

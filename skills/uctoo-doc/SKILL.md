@@ -1,6 +1,6 @@
 ---
 name: uctoo-doc
-description: UCTOO AgentSkills Runtime 项目文档查询、API 规范阅读与数据库 CRUD 查询助手。帮助用户和大模型快速查找和阅读 UCTOO 项目的各类文档（API 设计规范、数据库设计、后端架构、模块开发、权限体系、AgentSkills 标准等），并告知大模型可自行组装查询条件从数据库表的标准 CRUD API 中查询所需数据。当用户提及 UCTOO 文档、API 规范、数据库设计、项目文档、技术文档、CRUD 查询、AgentSkills Runtime、智能体互联国标 等关键词时，应使用此技能。
+description: UCTOO AgentSkills-runtime 项目文档查询、API 规范阅读与数据库 CRUD 查询助手。帮助用户和大模型快速查找和阅读 UCTOO 项目的各类文档（API 设计规范、数据库设计、后端架构、模块开发、权限体系、AgentSkills 标准等），并告知大模型可自行组装查询条件从数据库表的标准 CRUD API 中查询所需数据。当用户提及 UCTOO 文档、API 规范、数据库设计、项目文档、技术文档、CRUD 查询、AgentSkills-runtime、智能体互联国标 等关键词时，应使用此技能。
 license: MIT
 compatibility: 需要 runtime 内置文件工具支持（file_read/directory_list/file_search/web_fetch）
 version: 2.0.0
@@ -10,7 +10,7 @@ version: 2.0.0
 
 ## 概述
 
-本技能帮助用户和大模型快速查找和阅读 UCTOO AgentSkills Runtime 项目的各类技术文档，并告知大模型可自行组装查询条件从数据库表的标准 CRUD API 中查询所需数据。大模型和 Agent 聊天产生的所有数据都已入库记录，可参考历史数据辅助决策。
+本技能帮助用户和大模型快速查找和阅读 UCTOO AgentSkills-runtime 项目的各类技术文档，并告知大模型可自行组装查询条件从数据库表的标准 CRUD API 中查询所需数据。大模型和 Agent 聊天产生的所有数据都已入库记录，可参考历史数据辅助决策。
 
 ### 核心能力
 
@@ -21,9 +21,9 @@ version: 2.0.0
 5. **数据库 CRUD 查询**：告知大模型可参考 API 设计规范，自行组装查询条件，从数据库表的标准 CRUD API 中查询所需数据
 6. **快速定位**：帮助用户快速找到特定章节或内容
 
-## AgentSkills Runtime 项目说明
+## AgentSkills-runtime 项目说明
 
-AgentSkills Runtime 是一个基于仓颉编程语言实现的 Agent Skills 标准运行时环境，是对 AgentSkills 开放标准的国产技术栈实现，提供安全、高效的 AI 智能体技能执行环境。旨在让 AgentSkills 能够在任何地方运行。
+AgentSkills-runtime 是一个基于仓颉编程语言实现的 Agent Skills 标准运行时环境，是对 AgentSkills 开放标准的国产技术栈实现，提供安全、高效的 AI 智能体技能执行环境。旨在让 AgentSkills 能够在任何地方运行。
 
 ### 项目愿景
 
@@ -54,7 +54,7 @@ AgentSkills Runtime 是一个基于仓颉编程语言实现的 Agent Skills 标�
 
 ### 智能体互联国家标准（GB/Z 185-2026）支持
 
-AgentSkills Runtime 已实现对《人工智能 智能体互联》国家标准（GB/Z 185.1~185.7-2026）的支持，采用双模式分层架构：
+AgentSkills-runtime 已实现对《人工智能 智能体互联》国家标准（GB/Z 185.1~185.7-2026）的支持，采用双模式分层架构：
 
 - **本地模式（Local Mode）**：面向同一系统内 Agent 间协作场景，复用现有 uctoo_user + RBAC 体系进行身份管理，复用 agent_messages + agent_tasks 进行消息传递。系统默认运行在本地模式。
 - **互联模式（Interconnection Mode）**：面向需要与外部系统智能体互联的场景，在本地模式基础上完整实现 GB/Z 185.2~185.7 能力，对接 ACPs 注册服务、CA 服务、发现服务、MQ 服务。互联模式是本地模式的超集。
@@ -270,7 +270,7 @@ http_request: {
 
 | 文档 | 路径 | 说明 |
 |------|------|------|
-| README_cn.md | `README_cn.md` | AgentSkills Runtime 后台项目说明文档（产品介绍、架构设计、功能特性、落地案例） |
+| README_cn.md | `README_cn.md` | AgentSkills-runtime 后台项目说明文档（产品介绍、架构设计、功能特性、落地案例） |
 | 快速开始 | `docs/quickstart.md` | 快速上手指南 |
 | 安装指南 | `docs/install.md` | 安装配置说明 |
 | 使用指南 | `docs/how-to.md` | 使用方法说明 |
@@ -394,7 +394,7 @@ http_request: {
 | 文档 | 路径 | 说明 |
 |------|------|------|
 | AI 驱动架构 | `docs/ref/AIDrivenArchitecture.md` | AI 驱动架构参考 |
-| GLM5 AgentSkills Runtime 路线图 | `docs/ref/GLM5Tagentskills-runtimeRoadMapAdv.md` | GLM5 路线图 |
+| GLM5 AgentSkills-runtime 路线图 | `docs/ref/GLM5Tagentskills-runtimeRoadMapAdv.md` | GLM5 路线图 |
 | GLM5 harness VS AI 基础设施 | `docs/ref/GLM5TharnessVSAIinfra.md` | harness VS AI 基础设施 |
 | Metis VS openclaw | `docs/ref/MetisVSopenclaw.md` | Metis VS openclaw 对比 |
 | claudecode | `docs/ref/claudecode.md` | claudecode 参考 |
@@ -433,7 +433,7 @@ D:\UCT\projects\miniapp\qintong\Delivery\uctoo-admin\apps\agentskills-runtime
   - `docs\sql\` - SQL 脚本
 
 **开源地址**：
-- AgentSkills Runtime：https://atomgit.com/uctoo/agentskills-runtime 和 https://github.com/UCTooCom/agentskills-runtime
+- AgentSkills-runtime：https://atomgit.com/uctoo/agentskills-runtime 和 https://github.com/UCTooCom/agentskills-runtime
 - web-admin 管理前端：https://atomgit.com/UCToo/web-admin
 
 ## 工作流程

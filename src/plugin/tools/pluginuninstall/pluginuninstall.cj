@@ -3,8 +3,10 @@
  */
 package magic.plugin.tools.pluginuninstall
 
-import std.collection.ArrayList
+import std.collection.{ArrayList, HashMap}
 import std.fs.{Path, File, exists, Directory, remove}
+import std.env.{getVariable, setVariable, getWorkingDirectory}
+import std.core.StringBuilder
 
 /**
  * pluginuninstall - 插件卸载命令行工具（PS-T019）
@@ -54,6 +56,10 @@ main(args: Array<String>) {
     var force = false
     // 标记用户是否显式给了 --mode：未显式时可从 plugin.yaml 自动识别
     var modeExplicit = false
+    // 宿主 bin 路径：用于独有依赖清理（第四层）。缺省从 bin-root 推导 bin/ 子目录
+    var hostBin = ""
+    // 显式启用独有依赖清理（仅 purge 时自动触发，也可单独启用）
+    var cleanupDeps = false
 
     var i = 0
     while (i < args.size) {
@@ -108,6 +114,16 @@ main(args: Array<String>) {
                 } else {
                     i += 1
                 }
+            case "--host-bin" =>
+                if (i + 1 < args.size) {
+                    hostBin = args[i + 1]
+                    i += 2
+                } else {
+                    i += 1
+                }
+            case "--cleanup-deps" =>
+                cleanupDeps = true
+                i += 1
             case "--help" | "-h" =>
                 printHelp()
                 return
@@ -213,6 +229,16 @@ main(args: Array<String>) {
                 println("警告: 插件目录不存在: ${pluginDir}")
             }
         }
+    }
+
+    // ===== Step 4: 独有依赖清理（轻量化方案第四层，REQ-LW-006）=====
+    // purge 或显式 --cleanup-deps 时触发：读 plugin.yaml uniqueDeps → 减引用计数 → 归零删 DLL
+    // 宿主自身 DLL 保护：plugin_spi / fountain / cangjie-runtime 等由 manifest 判断
+    let doCleanup = purge || cleanupDeps
+    if (doCleanup) {
+        println("")
+        println("[STEP] 独有依赖清理（轻量化方案）...")
+        cleanupUniqueDepsForUninstall(pluginName, skillsRoot, hostBin, binRoot)
     }
 
     println("插件卸载完成: ${pluginName}")
@@ -527,6 +553,303 @@ func deleteDirectory(dirPath: Path): Bool {
     }
 }
 
+// ========================================================================
+// Step 4: 独有依赖清理（轻量化方案 REQ-LW-006）
+// ========================================================================
+
+/**
+ * 第四层清理主入口（REQ-LW-006）
+ *
+ * 流程：
+ *   1. 推导宿主 bin 路径（--host-bin > bin-root/bin > 兜底 target/release/bin）
+ *   2. 读 skills/<pluginName>/plugin.yaml 的 uniqueDeps 字段
+ *   3. 读 plugin-unique-deps.json 引用计数
+ *   4. 对每个 dep：宿主 manifest 保护 → 减引用计数 → 归零删除
+ *   5. 保存更新后的引用计数文件
+ */
+func cleanupUniqueDepsForUninstall(pluginName: String, skillsRoot: String,
+                                   hostBinArg: String, binRoot: String): Unit {
+    // ── 1. 推导宿主 bin 路径 ──
+    let hostBin = resolveHostBinPath(hostBinArg, binRoot)
+    if (hostBin.isEmpty()) {
+        println("  [SKIP] 宿主 bin 路径无法推导，跳过独有依赖清理（可用 --host-bin 显式指定）")
+        return
+    }
+    if (!exists(Path(hostBin))) {
+        println("  [SKIP] 宿主 bin 目录不存在: ${hostBin}")
+        return
+    }
+    println("  宿主 bin: ${hostBin}")
+
+    // ── 2. 读 plugin.yaml uniqueDeps ──
+    let yamlPath = "${skillsRoot}/${pluginName}/plugin.yaml"
+    if (!exists(Path(yamlPath))) {
+        println("  [SKIP] plugin.yaml 不存在: ${yamlPath}")
+        return
+    }
+    let yamlContent = readFileContent(Path(yamlPath))
+    let uniqueDeps = match (yamlContent) {
+        case Some(c) => readUniqueDepsFromPluginYaml(c)
+        case None => ArrayList<String>()
+    }
+    if (uniqueDeps.size == 0) {
+        println("  [SKIP] plugin.yaml 未声明 uniqueDeps，无独有依赖需要清理")
+        return
+    }
+    println("  plugin.yaml 声明 ${uniqueDeps.size.toString()} 个独有依赖: ${uniqueDeps}")
+
+    // ── 3. 读当前引用计数文件 ──
+    let refCountPath = "${hostBin}/../plugin-unique-deps.json"
+    let refCount = loadRefCountPlugin(Path(refCountPath))
+
+    // ── 4. 逐个处理 ──
+    var totalRemoved = 0
+    var totalKept = 0
+    var totalProtected = 0
+
+    for (depName in uniqueDeps) {
+        let dllName = resolveDllNameForDep(depName)
+        let dllPath = Path("${hostBin}/${dllName}")
+
+        // 4a. 宿主自身 DLL 保护
+        if (isDepInHostManifestPlugin(depName, dllName, hostBin)) {
+            println("  [PROTECT] ${depName} (${dllName}) 是宿主自身依赖，跳过")
+            totalProtected += 1
+            decRefCountPlugin(refCount, depName, pluginName)
+            continue
+        }
+
+        // 4b. 减引用计数
+        let newCount = decRefCountPlugin(refCount, depName, pluginName)
+
+        if (newCount <= 0) {
+            if (exists(dllPath)) {
+                match (removeDllIfExists(dllPath)) {
+                    case true =>
+                        println("  [REMOVE] ${depName} → ${dllName} 已删除（引用计数归零）")
+                        totalRemoved += 1
+                    case false =>
+                        println("  [WARN] ${depName} → ${dllName} 引用计数归零但删除失败（可能被占用）")
+                        totalKept += 1
+                }
+            } else {
+                println("  [INFO] ${depName} → ${dllName} 不存在，无需删除")
+            }
+        } else {
+            println("  [KEEP] ${depName} → ${dllName} 仍被 ${newCount.toString()} 个插件使用")
+            totalKept += 1
+        }
+    }
+
+    // ── 5. 保存 ──
+    saveRefCountPlugin(refCount, Path(refCountPath))
+
+    println("  [DONE] 独有依赖清理: 删除 ${totalRemoved.toString()}, 保留 ${totalKept.toString()}, 宿主保护 ${totalProtected.toString()}")
+}
+
+func resolveHostBinPath(hostBinArg: String, binRoot: String): String {
+    if (!hostBinArg.isEmpty() && exists(Path(hostBinArg))) { return hostBinArg }
+    let cand1 = "${binRoot}/bin"
+    if (exists(Path(cand1))) { return cand1 }
+    let cwd = getWorkingDirectory().toString()
+    let cand2 = "${cwd}/target/release/bin"
+    if (exists(Path(cand2))) { return cand2 }
+    let cand3 = "${cwd}/bin"
+    if (exists(Path(cand3))) { return cand3 }
+    return if (!hostBinArg.isEmpty()) { hostBinArg } else { "" }
+}
+
+func resolveDllNameForDep(depName: String): String {
+    let os = match (getVariable("OS")) { case Some(v) => v case None => "" }
+    let suffix: String
+    if (os.contains("Windows")) { suffix = "dll" }
+    else if (os.contains("Darwin")) { suffix = "dylib" }
+    else { suffix = "so" }
+    return "lib${depName}.${suffix}"
+}
+
+func isDepInHostManifestPlugin(depName: String, dllName: String, hostBin: String): Bool {
+    let manifestPath = "${hostBin}/../pc-install-manifest.json"
+    if (!exists(Path(manifestPath))) { return false }
+    match (readFileContent(Path(manifestPath))) {
+        case Some(text) => return text.contains("\"${dllName}\"") || text.contains("\"${depName}\"")
+        case None => false
+    }
+}
+
+func readUniqueDepsFromPluginYaml(content: String): ArrayList<String> {
+    let result = ArrayList<String>()
+    let lines = content.split('\n')
+    let arr = Array<String>(lines.size, { i => lines[i] })
+    let n = arr.size
+    var i: Int64 = 0
+    while (i < n) {
+        let line = arr[i]
+        let trimmed = line.trimAscii()
+        let uKey = "uniqueDeps:"
+        if (trimmed.startsWith(uKey)) {
+            let afterKey = trimmed[uKey.size..trimmed.size].toString().trimAscii()
+            if (afterKey.isEmpty() || afterKey == "[]") { return result }
+            if (afterKey.startsWith("[")) {
+                let endBracket = afterKey.indexOf("]")
+                if (!endBracket.isNone()) {
+                    let inner = afterKey[1..endBracket.getOrThrow()].toString()
+                    let items = parseCommaSeparatedListPlugin(inner)
+                    for (item in items) { result.add(item) }
+                    return result
+                }
+            }
+            var j = i + 1
+            while (j < n) {
+                let nextLine = arr[j]
+                let nextTrimmed = nextLine.trimAscii()
+                if (nextTrimmed.startsWith("- ")) {
+                    let dep = nextTrimmed[2..nextTrimmed.size].toString().trimAscii()
+                    result.add(dep)
+                    j += 1
+                } else { break }
+            }
+            return result
+        }
+        i += 1
+    }
+    return result
+}
+
+func parseCommaSeparatedListPlugin(s: String): ArrayList<String> {
+    let result = ArrayList<String>()
+    let parts = s.split(",")
+    for (part in parts) {
+        let t = part.trimAscii()
+        if (t.isEmpty()) { continue }
+        if (t.startsWith("\"") && t.endsWith("\"") && t.size >= 2) {
+            let inner = t[1..t.size - 1].toString()
+            if (!inner.isEmpty()) { result.add(inner) }
+        } else if (t.startsWith("'") && t.endsWith("'") && t.size >= 2) {
+            let inner = t[1..t.size - 1].toString()
+            if (!inner.isEmpty()) { result.add(inner) }
+        } else {
+            result.add(t)
+        }
+    }
+    return result
+}
+
+func loadRefCountPlugin(path: Path): HashMap<String, ArrayList<String>> {
+    let empty = HashMap<String, ArrayList<String>>()
+    if (!exists(path)) { return empty }
+    match (readFileContent(path)) {
+        case Some(text) => parseRefCountFromJsonText(text)
+        case None => empty
+    }
+}
+
+func parseRefCountFromJsonText(text: String): HashMap<String, ArrayList<String>> {
+    let result = HashMap<String, ArrayList<String>>()
+    let refsKey = "\"depRefs\""
+    let refsIdxOpt = text.indexOf(refsKey)
+    if (refsIdxOpt.isNone()) { return result }
+    let afterKey = text[refsIdxOpt.getOrThrow() + refsKey.size..text.size].toString()
+    let braceOpt = afterKey.indexOf("{")
+    if (braceOpt.isNone()) { return result }
+    let afterBrace = afterKey[braceOpt.getOrThrow() + 1..afterKey.size].toString()
+    var depth: Int64 = 1
+    var i: Int64 = 0
+    var braceEnd: Int64 = 0
+    while (i < afterBrace.size) {
+        let ch = afterBrace[i..i + 1].toString()
+        if (ch == "{") { depth += 1 }
+        else if (ch == "}") { depth -= 1; if (depth == 0) { braceEnd = i; break } }
+        i += 1
+    }
+    let block = afterBrace[0..braceEnd].toString()
+    let items = splitTopLevelCommasPlugin(block)
+    for (item in items) {
+        let trimmed = item.trimAscii()
+        if (trimmed.isEmpty()) { continue }
+        let q1Opt = trimmed.indexOf("\"")
+        if (q1Opt.isNone()) { continue }
+        let q1 = q1Opt.getOrThrow()
+        let afterQ1 = trimmed[q1 + 1..trimmed.size].toString()
+        let q2Opt = afterQ1.indexOf("\"")
+        if (q2Opt.isNone()) { continue }
+        let depName = afterQ1[0..q2Opt.getOrThrow()].toString()
+        let afterDep = afterQ1[q2Opt.getOrThrow() + 1..afterQ1.size].toString()
+        let bracketOpt = afterDep.indexOf("[")
+        if (bracketOpt.isNone()) { continue }
+        let afterBracket = afterDep[bracketOpt.getOrThrow() + 1..afterDep.size].toString()
+        let arrEndOpt = afterBracket.indexOf("]")
+        if (arrEndOpt.isNone()) { continue }
+        let arrInner = afterBracket[0..arrEndOpt.getOrThrow()].toString()
+        let plugins = parseCommaSeparatedListPlugin(arrInner)
+        result.add(depName, plugins)
+    }
+    return result
+}
+
+func splitTopLevelCommasPlugin(s: String): ArrayList<String> {
+    let result = ArrayList<String>()
+    var cur = StringBuilder()
+    var i: Int64 = 0
+    while (i < s.size) {
+        let ch = s[i..i + 1].toString()
+        if (ch == ",") {
+            result.add(cur.toString())
+            cur = StringBuilder()
+        } else {
+            cur.append(ch)
+        }
+        i += 1
+    }
+    let last = cur.toString()
+    if (!last.trimAscii().isEmpty()) { result.add(last) }
+    return result
+}
+
+func decRefCountPlugin(refCount: HashMap<String, ArrayList<String>>,
+                       depName: String, pluginName: String): Int64 {
+    match (refCount.get(depName)) {
+        case Some(list) =>
+            let newList = ArrayList<String>()
+            for (p in list) { if (p != pluginName) { newList.add(p) } }
+            if (newList.size == 0) { refCount.remove(depName) }
+            else { refCount.add(depName, newList) }
+            return newList.size
+        case None => 0
+    }
+}
+
+func saveRefCountPlugin(refCount: HashMap<String, ArrayList<String>>, path: Path): Unit {
+    let sb = StringBuilder()
+    sb.append("{\"schemaVersion\":1,\"depRefs\":{")
+    let keys = refCount.keys()
+    var first = true
+    for (depName in keys) {
+        if (!first) { sb.append(",") }
+        first = false
+        sb.append("\"")
+        sb.append(depName)
+        sb.append("\":[")
+        let plugins = refCount[depName]
+        var firstp = true
+        for (p in plugins) {
+            if (!firstp) { sb.append(",") }
+            firstp = false
+            sb.append("\"")
+            sb.append(p)
+            sb.append("\"")
+        }
+        sb.append("]")
+    }
+    sb.append("}}")
+    try { File.writeTo(path, sb.toString().toArray()) } catch (_: Exception) {}
+}
+
+func removeDllIfExists(path: Path): Bool {
+    if (!exists(path)) { return false }
+    try { remove(path.toString()); return true } catch (_: Exception) { return false }
+}
+
 /**
  * 打印帮助信息
  */
@@ -545,6 +868,8 @@ func printHelp(): Unit {
     println("  --plugins-root <路径>    插件根目录，sync/dylib 轨用（默认: ./plugins）")
     println("  --skills-root <路径>     技能根目录，process 轨源码树（默认: ./skills）")
     println("  --bin-root <路径>        发布包 bin 目录，process 轨发布态产物（默认: ./bin）")
+    println("  --host-bin <路径>        宿主 bin 目录（独有依赖清理用，缺省从 bin-root/bin 推导）")
+    println("  --cleanup-deps           显式执行独有依赖清理（轻量化方案第四层，可与 --purge 独立使用）")
     println("  --help, -h               显示帮助信息")
     println("")
     println("示例:")

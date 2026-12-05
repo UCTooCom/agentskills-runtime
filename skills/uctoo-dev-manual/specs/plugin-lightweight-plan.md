@@ -1,89 +1,120 @@
-# 插件轻量化方案
+# 插件轻量化方案（已实现）
 
-> 版本：v1.0（2026-09-03）
-> 状态：方案制定阶段，待实施
-> 目标：使 L3 进程插件达到可商业化应用和推广的水平
+> **版本**：v1.1（2026-11-04）
+> **状态**：✅ 已落地并通过实测核对
+> **替代文档**：完整工程文档位于 [plugin-lightweight/](../../specs/plugin-lightweight/)（含 research / spec / design / tasks / 验证报告 / 分析文档等），本文档是面向开发者的速查摘要。
 
-## 当前问题：插件发布包过重
+## 实测收益
 
-以 codelabs 插件为例，最终编译出的发布包需要将宿主中的大量依赖复制到插件中才能正常运行。这导致：
+| 指标 | 旧发布物 | 新发布物 | 变化 |
+|------|---------|---------|------|
+| tar.gz 体积 | 675,818 KB（2026/11/3） | **495,923 KB（2026/11/4）** | **−179,895 KB（−26.6% / −175.7 MB）** |
+| 技能二进制目录宿主 DLL | 674 个 / 342.1 MB | **DLL = 0** | 零宿主依赖副本 |
 
-1. **插件包体积大**：包含完整 cordis-cj 库、jsonvalue 库、jsonrpc 库等
-2. **依赖重复复制**：每个插件都包含相同的基础库
-3. **版本管理复杂**：插件依赖版本需与宿主一致
-4. **分发不便**：插件包不能简单复制即用
+## 设计思想
 
-## 可行优化方向
+插件发布包不再携带宿主已有的运行时依赖 DLL。宿主自身 bin/ 就包含全部运行时（plugin_spi / fountain / json4cj / cordis-cj …），进程插件通过 PATH 桥接、动态库插件通过 `SetDllDirectory` 从宿主 bin/ 解析依赖。
 
-### 方向一：插件安装到宿主目录（宿主共享依赖）
+## 默认瘦身机制（零额外参数）
 
-**核心思路**：插件安装时不将依赖复制到插件目录，而是将插件二进制复制到宿主中的合适位置运行。宿主提供共享依赖目录，所有插件共享同一份基础库。
+打包脚本 `src/scripts/package_release/main.cj` 的 `isExcludedBy` 规则 1.5 自动排除 `skills/{name}/target/release/bin/` 下所有 `.dll / .so / .dylib`。插件发布包因此只含：
 
-**实现要点**：
-1. 宿主启动时设置 `CANGJIE_STDX_DYNAMIC_PATH` 等环境变量指向宿主共享目录
-2. 插件 cjpm.toml 的 `[target.*.bin-dependencies]` path-option 指向宿主共享目录（相对路径 `../../libs/...`）
-3. 插件安装工具将插件二进制复制到 `plugins/{name}/` 目录，宿主通过 `plugins.yaml` 的 `command` 字段定位
-4. 基础库（cordis-cj、jsonvalue、jsonrpc）由宿主统一管理，插件只包含业务逻辑代码
+```
+bin/skills/{name}/
+├── plugin.yaml          ← 含 uniqueDeps（如果有）
+├── SKILL.md             ← AI 行为定义
+├── scripts/             ← Python 降级后端 / 编排
+├── COMPOSITION.yaml ... ← 其它技能资产
+└── target/release/bin/
+    └── skill_{name}.exe ← 唯一二进制（L3）
+```
 
-**优点**：
-- 最小改动达到轻量化目标
-- 所有插件共享同一份基础库，无重复复制
-- 版本管理统一（宿主管理基础库版本）
+### 运行时 PATH / SetDllDirectory 桥接
 
-**缺点**：
-- 插件安装位置受限（必须在宿主目录树内）
-- 插件不能完全独立分发（依赖宿主共享目录）
+| 轨道 | 桥接位置 | 机制 |
+|------|---------|------|
+| L3 进程隔离轨 | `CordisHostManager.prepareLightweightFor` / `toCordisEntry` | spawn 前把宿主 `bin/` 前置注入 `PATH` |
+| L2 动态库轨 | `PluginDylibLoader.initializeDllSearch` | 宿主启动时一次调用 `SetDllDirectory(bin/)` |
+| 宿主启动入口 | `src/app/main.cj`（loadAll 前） | 调 `setDllSearchDir` |
 
-### 方向二：插件 SDK 精简包
+## 独有依赖处理（宿主没有的 DLL）
 
-**核心思路**：将 `cordis-cj` 拆分为精简 SDK 和完整宿主实现，插件只依赖精简 SDK。
+如果插件依赖宿主 bin/ 不提供的仓颉包，在 `plugin.yaml` 里声明 `uniqueDeps`：
 
-**实现要点**：
-1. 将 `cordis-cj` 拆分为：
-   - `cordis-plugin-sdk`（精简 SDK，仅含 PluginRuntime/PluginContext/HostContext 等核心接口）
-   - `cordis-host`（完整宿主实现，仅宿主使用）
-2. 插件只依赖精简 SDK，体积大幅减小
-3. SDK 可进一步静态链接基础库，生成单一静态库文件
+```yaml
+name: my_plugin
+mode: process
+command: ./skills/my_plugin/target/release/bin/skill_my_plugin.exe
+uniqueDeps:
+  - my_special_sdk
+#region AutoCreateCode
+description: ...
+routes: ...
+#endregion AutoCreateCode
+```
 
-**优点**：
-- 进一步减小插件体积
-- 插件依赖更清晰（只依赖核心接口）
+声明放 header 区（保护区外），`plugingen` 重新生成不会覆盖。
 
-**缺点**：
-- 需要重构 cordis-cj 库的包结构
-- SDK 版本升级时所有插件需重新编译
+**打包期 `package_release` 的 `handleUniqueDepsForSkill`**（REQ-LW-005 / REQ-LW-007）按三条路径处理：
 
-### 方向三：WASM 沙箱插件（v1.1+ 增强形态）
+| 来源 | 行为 | 日志标记 |
+|------|------|----------|
+| 声明 `uniqueDeps` 且宿主已有 | 不随包 | `[LW-OK]` |
+| 声明但宿主没有 | 从 `libs/{dep}` 或 `{dep}@org` 构建产物取 DLL，写到技能目录两处副本 | `[LW-COPY]` |
+| 未声明但插件构建产物里宿主没有（自动兜底 fail-safe） | 同样随包，避免发布缺库包 | `[LW-AUTO]` + `[LW-HINT]` 提示补登 |
 
-**核心思路**：插件编译为 WASM 模块，宿主通过 WASM 运行时加载执行。WASM 模块天然轻量（仅含业务逻辑），基础库由宿主 WASM 运行时提供。
+> **顺序注意**：`PS-SKILLS` 在 `PS-T029`（cordis-cj DLL 复制）之前执行，所以宿主自身 DLL 检测同时扫 `target/release/bin` 与 `target/release/<dep>/`（见 `collectHostProvidedDlls`），避免把 cordis 系依赖误判为独有。
 
-**实现要点**：
-1. 评估仓颉 WASM 编译能力
-2. 宿主集成 WASM 运行时
-3. 插件编译为 WASM 模块，通过宿主 WASM 运行时加载执行
+## 严格校验开关
 
-**优点**：
-- 极致轻量化（WASM 模块仅含业务逻辑）
-- 天然沙箱隔离（WASM 安全模型）
+打包末尾 `runLightweightVerifyStep`（REQ-LW-008）会独立复查 staging 目录。默认只报告；加 `--strict-lw` 发现未登记 DLL 即中止：
 
-**缺点**：
-- 技术复杂度高（需评估仓颉 WASM 编译能力）
-- 性能开销（WASM 运行时开销）
-- 需要大量基础设施工作
+```bash
+# 默认：报告但不中止
+cjpm run --skip-build --name magic.scripts.package_release
 
-## 推荐实施路径
+# 严格模式（CI 用）
+cjpm run --skip-build --name magic.scripts.package_release --run-args "--strict-lw"
+```
 
-| 阶段 | 时间 | 实施方向 | 目标 |
-|------|------|----------|------|
-| 短期 | v1.0 | 方向一（插件安装到宿主目录） | 最小改动达到轻量化目标 |
-| 中期 | v1.1 | 方向二（插件 SDK 精简包） | 进一步减小插件体积 |
-| 长期 | v1.2+ | 评估方向三（WASM 沙箱插件） | 实现极致轻量化 |
+日志末尾会看到：
 
-## 评估指标
+```
+[STEP] Lightweight verify (REQ-LW-008)...
+  [LW-VERIFY] codelabs (L3): exe=1 随包独有DLL=0 体积=12 MB
+  ...
+  [LW-VERIFY] 汇总: 插件二进制 6 个, 随包独有DLL 0 个, 二进制总体积 78 MB
+  [LW-VERIFY] 结果: PASSED（技能二进制目录下无未登记 DLL）
+```
 
-| 指标 | 当前值 | 目标值（方向一） | 目标值（方向二） |
-|------|--------|------------------|------------------|
-| 插件包体积 | ~50MB（含依赖） | ~5MB（仅业务逻辑） | ~2MB（精简 SDK） |
-| 依赖重复复制 | 每个插件都包含基础库 | 宿主共享目录 | 宿主共享目录 |
-| 版本管理复杂度 | 每个插件独立管理 | 宿主统一管理 | 宿主统一管理 |
-| 分发便利性 | 需复制依赖 | 需安装到宿主目录 | 需安装到宿主目录 |
+## 宿主安装/卸载时的独有依赖处理
+
+**安装期**（宿主 `LightweightDepHelper`）：启动子进程前 `ensureUniqueDepsReady` 逐项检查宿主 bin/ 是否已有对应 DLL，没有则从开发环境 `libs/` 复制 + 写 `plugin-unique-deps.json` 引用计数。宿主 bin/ 自身 DLL（`pc-install-manifest.json`）被保护，绝不覆盖。
+
+**卸载期**（`pluginuninstall`）：四层卸载的第四层负责独有依赖清理：
+
+```bash
+# 完整卸载：YAML 条目 + 目录 + 数据库痕迹 + 独有依赖清理
+cjpm run --skip-build --name magic.plugin.tools.pluginuninstall \
+  --run-args "--name my_plugin --purge --cleanup-deps"
+```
+
+- `--cleanup-deps` 读 `plugin.yaml` 的 `uniqueDeps` + `plugin-unique-deps.json` 引用计数
+- 计数归零才真正删除宿主 bin/ 的 DLL
+- 宿主自身 DLL（plugin_spi / fountain / cangjie-runtime …）被保护，绝不触碰
+
+## 向后兼容
+
+- 没有 `uniqueDeps` 字段的旧 `plugin.yaml` 全部走自动兜底路径，打包不报错
+- 旧"插件自带完整依赖 DLL"的发布包，宿主仍然能加载（PATH / SetDllDirectory 仍提供宿主 bin/ 作为附加搜索路径）
+- 瘦身是**默认行为**，不改任何现有打包步骤（PS-T029 / PS-LRT-01 / SHA256SUMS / tar.gz）
+
+## 完整工程文档索引
+
+| 文档 | 位置 | 说明 |
+|------|------|------|
+| 完整 SDD 工程目录 | [specs/plugin-lightweight/](../../specs/plugin-lightweight/) | research / spec / design / tasks |
+| 实测验证报告 | [verification-report.md](../../specs/plugin-lightweight/verification-report.md) | 实测数据 + T-12 端到端人工验证清单 |
+| package_release 适配分析 | [package_release-adaptation-analysis.md](../../specs/plugin-lightweight/package_release-adaptation-analysis.md) | 四步链路分析 + 落地状态 |
+| installer 集成分析 | [installer-integration-analysis.md](../../specs/plugin-lightweight/installer-integration-analysis.md) | 结论：installer 零改动 |
+| Spike-1（SetDllDirectory 验证） | [SPIKE-1-RESULT.md](../../specs/plugin-lightweight/SPIKE-1-RESULT.md) | Windows API 验证 |

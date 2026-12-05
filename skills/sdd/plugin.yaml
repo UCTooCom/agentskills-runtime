@@ -1,5 +1,5 @@
 name: sdd
-version: 1.2.0   # 2026-10-03：新增铁律 15「大工程拆分」（多子系统 SDD 工程 + 集成契约 + 主工程 SPECS_INDEX 目录）
+version: 1.4.0   # 2026-11-30：子 agent 5→2——spec/design/task 主 agent 直执行 + 契约校验；文档 agent 声明已删除（directDocStages=false 仅回滚）
 mode: process
 # 注意：不要写 protocol 字段。plugin_config.cj 无 protocol 解析逻辑，写了会被静默忽略；
 # L3 进程轨传输固定为 stdio（与 long-running-task 同款契约）。
@@ -7,7 +7,7 @@ mode: process
 # CordisHostManager.resolvePluginCommand 直接把 `${cwd}/${command}` 交给 launch()，
 # 不做存在性校验、也没有 skills/{name}/ 兜底补全。两种部署形态都带 skills/sdd/ 前缀。
 command: ./skills/sdd/target/release/bin/skill_sdd.exe
-description: SDD 规范驱动开发 L3 进程隔离轨插件（六步编排 + 六子 agent 派生 + 五闸口人在回路）
+description: SDD 规范驱动开发 L3 进程隔离轨插件（六步编排 + research/test 派生 + spec/design/task 直执行 + 人在回路闸口）
 enabled: true
 order: 8
 autoRestart: true
@@ -34,8 +34,10 @@ config:
   # 决策 JSONL 行日志（走 stderr，L3 stdout 被 stdio RPC 独占）
   decisionJsonlEnabled: true
 env:
-  # 技能根目录绝对路径（推荐设置）。用于解析 templates/ 与阶段文档落盘根目录，
-  # 使 COMPOSITION.yaml 里的 specs/${input.feature_name} 相对路径正确落盘。
+  # 注意：本 env 段只注入 **L3 插件子进程**，宿主进程不读。
+  # 宿主直执行开关在技能级 `config.json`（directDocStages）；
+  # SDD_SKILL_ROOT 仅作非标准部署的可选 OS 环境变量覆盖（留空即用工作目录 skills/sdd）。
+  # 技能根目录绝对路径
   SDD_SKILL_ROOT: ""
   # 阶段文档落盘根目录（覆盖时为绝对路径；留空则用 runtime 自有 specs/）
   SDD_SPECS_DIR: ""
@@ -51,15 +53,8 @@ tableWhitelist:
   - sdd_projects
   - sub_agent_invocations
 # 说明：六步编排的真派生落在**宿主侧**（插件进程没有 host.agent.invoke RPC，跑不了子 agent），
-# 故 HTTP 入口由 runtime 自己注册，**不在此声明**。以下为宿主侧真实路由（见 SKILL.md「路由」）：
-#   POST /api/v1/uctoo/sdd/start        幂等取/建工程
-#   POST /api/v1/uctoo/sdd/run          异步编排（可选 stage 指定起始阶段）
-#   POST /api/v1/uctoo/sdd/run-stage    同步单步（stage 必填）
-#   POST /api/v1/uctoo/sdd/review       闸口决策回执（confirm/revise/abandon）
-#   GET  /api/v1/uctoo/sdd/status[/:featureName]  工程进度查询
-#
-# ⚠ 早期设计稿里的 gen-{research,spec,design,task,code,test} / spawn-subagent /
-# projects/:feature_name **从未实现**，全仓搜不到注册，照它们调一律 404。
+# 故 HTTP 入口由 runtime 自己注册，**不在此声明**。
+# 真实入口：start / run / run-stage / review / status（详见 references/host-integration.md）。
 routes: []
 # 说明：七张表均经 host.db 服务代理读写（cordis_host_services）。
 # 两张新表的**宿主侧五层模块**（Model/DAO/Service/Controller/Route）已由 crudgen 确定性生成

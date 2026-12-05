@@ -81,7 +81,7 @@ def print_search_result(item: SkillSearchResultItem) -> None:
 @click.option("--api-url", "-u", help="API server URL", envvar="SKILL_RUNTIME_API_URL")
 @click.pass_context
 def main(ctx: click.Context, api_url: Optional[str]) -> None:
-    """AgentSkills Runtime CLI - Install, manage, and execute AI agent skills."""
+    """AgentSkills-runtime CLI - Install, manage, and execute AI agent skills."""
     ctx.ensure_object(dict)
     if api_url:
         os.environ["SKILL_RUNTIME_API_URL"] = api_url

@@ -14,7 +14,7 @@
 2. 派生子 agent `sdd-researcher`，传入：`task_description` / `feature_name` / `template_path` / `output_dir`。
 3. 子 agent 调研并产出 `research.md`（八节骨架，见模板）。
 4. 回传结果经**契约校验**（`capabilities.output_contract.required_sections` 八节齐全 + 无占位符残留）。
-   - 不过 → 携 `verify_errors` 自动重派 **1 次**；仍不过 → 转 `gate-research` 人工闸口。
+   - 不过 → 携 `verify_errors` 自动重派 **1 次**；仍不过 → 标注缺口转人工确认（research 不设独立闸口，结论由 spec 步复核）。
 5. 文档落 `long_running_task_artifact`（`stage=research` / `usage=deliverable`）。
 6. 派单留痕写 `sub_agent_invocations`（含 token / duration / 校验结果 / attempt）。
 

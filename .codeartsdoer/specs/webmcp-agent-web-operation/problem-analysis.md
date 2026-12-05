@@ -209,3 +209,192 @@ vendored `next-remoter/src/components/TinyRobotChat.vue` 保留了 `GenUISwitch`
 6. 评估 **GenUI** 与 **tiny-robot-chat 版本升级**的必要性
 
 详细方案见 `research.md`、`spec.md`、`design.md`、`tasks.md`。
+
+---
+
+## 7. 2026-11-23 实测根因迭代：CDP 独立浏览器 + 前端上报断链（T-013 续）
+
+> 本节为 2026-11-23 实测后的追加分析。串号工程 `chat-transport-unified-v1` 已关闭 P0 闸口，
+> 但 WebMCP 操作页面仍失败。证据：`logs/agentskills-runtime-20261123-050146.log` +
+> 截图 `webmcp_operation_fail.png` / `webmcp_operation_fail1.png`。
+
+### 7.1 实测现象
+
+用户让 agent 通过 WebMCP 查 entity 表含 open 的数据，agent 反复另起独立 Chrome（只有 `chrome://new-tab-page/`），
+被护栏拒绝后改走 `psql` 直连数据库作答 —— **界面操作目标未达成**。
+
+日志链路：
+- L5414 / L6876：`webmcp-cli state` → 连到独立实例，`activeTabid=EDC12F3C…`，只有 1 个新标签页
+- L6865：agent 思考「`navigate_url` 等前端所注之器，不在吾可调之列」
+- L6839-6840：`webmcp-cli tabs open http://localhost:3031` → `cli_tool.cj:100` 护栏拒绝（"would lose login session"）
+- L6917-6930：agent 结论「所连者既非主公之会话，故无从取得页面级工具」，转 psql
+
+### 7.2 根因 A（浏览器靶子错）：CLI 默认 CDP 独立实例，无登录态
+
+`webmcp-cli/src/browser.ts`：`getCdpPort()` 默认 9222；`getWorkspaceDir()` → `~/.webmcp_chrome_profile`；
+`connectBrowser()` L358 端口无响应时 spawn 全新 Chrome。该实例：
+- 无用户 Cookie / SSO / 已登录 tab → 打开后台必被踢到登录页
+- `injectDomainTools()` L593 按 hostname 找预置工具 bundle，`chrome://new-tab-page/` 无 bundle → 只有 `page-agent-tool`，**没有 `navigate_url` 与 entity 领域工具**
+
+三层死锁：CDP 独立浏览器无工具 → 护栏拒绝打开同源页 → 提示用页面级工具 → 独立浏览器里没这个工具。
+
+### 7.3 根因 B（B 方案验证结果）：前端工具上报链从未触发 —— `createMcpServer()` 未调用
+
+**B 方案（agent 直接调用页面工具）当前不成立。** 后端机制其实完整，断点在前端上报的源头。
+
+后端已就绪（代码实证）：
+| 环节 | 文件:行 | 状态 |
+|---|---|---|
+| `tools/register` 处理 + `addFrontendTool` 注入 | `WebMCPProtocol.cj:950-1081` | ✅ 已实现 |
+| `getTools()` 合并前端工具 | `WebMCPProtocol.cj:634-645` | ✅ 已实现 |
+| `FrontendToolRegistry` | `src/tool/webmcp/FrontendToolRegistry.cj:59` | ✅ 已实现 |
+| `tools/list returning 75 tools` | 日志 L3871 / L9685 | ✅ 有响应（但 75 个全是内置+skill，无页面工具） |
+
+前端断链（关键发现，逐层实证）：
+```
+mcp-servers/index.ts:33  createMcpServer()          ← 主应用从未调用（仅 doc-ai demo 包调用）
+  → 内部 registerXxxTools(server) 未执行
+    → server.registerTool 重写版 :122 不触发 → registeredTools Map 为空
+      → getRegisteredToolsForBackend() :75 返回 []
+        → useWebmcpChatRuntime.ts:367  `if (!tools.length) return` 早退
+          → :368 `postJsonRpc('tools/register', …)` 永不执行
+            → 日志 tools/register 0 次（已核验）
+              → 后端 FrontendToolRegistry 空 → agent.tools 无页面工具
+```
+
+**这与原断点 3「前端工具注册是否回传后端未确认」完全对应，现可确定回答：未回传，原因是 `createMcpServer()` 从未在主应用启动链调用。**
+
+> **2026-11-23 修复（T-014，已编码待实测）**：App.vue onMounted 增加 `await createMcpServer()` 填充 Map，
+> 并新增启动期 `reportFrontendTools()` 直发 `tools/register`（覆盖不触发 ensureSession 的悬浮窗入口）。
+> 详见 `tasks.md` T-014 实施记录。未编译、未实测。
+
+证据要点：
+- `grep -rn createMcpServer src/` 仅 doc-ai 系列 demo 包有调用；`App.vue` / `main.ts` 无调用
+- `registeredTools` Map：`:117 / :127` 有 `.set()`，但填充点全在 `registerFrontendTool()` / `server.registerTool` 重写版内，二者依赖 `createMcpServer()` 中的 `registerXxxTools(server)` 触发
+- `main.ts:20` 只有 `initializeBuiltinWebMCP()`（polyfill 注入），没有 MCP server 工具注册
+- agent 工具清单日志仅见 `cli_execute` / `file_read` / `python_execute` 等内置工具；`navigate_url` 5 次出现全是 agent 思考链中"不在可调之列"的描述，非工具清单项
+
+### 7.4 对原「五段链路」状态的更新
+
+| 段 | 原判定（problem-analysis §4） | 2026-11-23 实证更新 |
+|---|---|---|
+| ① 前端注册 | ✅ | ⚠️ 部分：polyfill 自注入有，业务工具 `registerXxxTools` 未执行 |
+| ② 上报后端 | ⚠️ 未确认 | ❌ **确认断开**：`tools/register` 0 次，`createMcpServer()` 未调用 |
+| ③ 推送指令 | ❌ | ❌ 未变（依赖 ②） |
+| ④ 前端执行 | ❌ | ⚠️ `tool-executor.ts` 已实现，等待 ②③ |
+| ⑤ 结果回传 | ⚠️ 空转 | ⚠️ 未变 |
+
+### 7.5 与 PC 客户端零插件方案的关系
+
+见新增 `research.md §7`：PC 客户端内嵌 web-admin 已自带 polyfill 与登录态，
+但**同样受 7.3 的 `createMcpServer()` 未调用断链影响** —— 即"零插件"能解决浏览器靶子问题（7.2），
+却不能自动解决工具上报问题（7.3）。两条断链需分别修复。
+
+---
+
+## 8. 2026-11-23 第二轮实测：T-014 补调用后仍未闭环
+
+### 8.1 证据（用户人工重编 web + 重启 runtime 后）
+
+| 项 | 结果 | 来源 |
+|---|---|---|
+| 构建产物含 T-014 代码 | ✅ `index-BzEnsdQF.js` 含 `[App] tools/register 上报成功` / `createMcpServer 完成`，dist 时间 09:15 晚于源码 07:53 | dist 静态核对 |
+| runtime 收到 `tools/register` | ❌ **0 次**（全日志 3770 行仅 2 次 `completion/complete`，无 initialize / tools/list / tools/register） | `logs/agentskills-runtime-20261123-092306.log` |
+| 后端注册日志 | ❌ 无 `Registered frontend tool to registry` / `tools/register completed` | 同上（全量 grep） |
+| agent 行为 | 仍调用 `webmcp-cli` / `cli_execute`，经 CDP 9222 独立 Chrome 新 tab（`chrome://new-tab-page/`），在空白页注入 page-agent-tool | 截图 `webmcp_operation_fail2.png` |
+| 用户诉求句 | "请帮我查询 link 列包含 open 的数据，指定使用 webmcp 标准的智能体操作 web 方式" | 截图 `webmcp_operation_fail3.png` |
+| agent 自述 | "`navigate_url` 不在我当前可调用之器列（`tools/list` 中未见）"；最终回答"未闭环（受阻，未取到数据）" | 日志 :3007 / :3002 |
+
+### 8.2 根因（在 7.3 之上再进一层）
+
+1. **上报链仍未触发**：T-014 只加了 `await createMcpServer()` + `reportFrontendTools()`，但
+   - `getRegisteredToolsForBackend()` 只读 `mcp-servers/index.ts` 的 `registeredTools` Map；
+   - 该 Map 由 `server.registerTool` 重写版填充，而 agent 实际能执行的是 `document.modelContext` 里的工具（polyfill），两者**不是同一个注册表**；
+   - 若 `createMcpServer()` 的 `await rawServer.connect(...)` 挂起或注册阶段抛错，后面的上报被整段跳过；即便不挂起，Map 来源也不等于可执行来源。
+2. **启动期未登录**：日志 09:23:27 页面首次加载时 `No token`，此时上报即便发出也没有可用身份；登录态变化后原实现没有重报点。
+3. **页面级工具晚注册**：`entity-table` 的 `query-entity-list` 在路由挂载时才 `document.modelContext.registerTool`，一次性启动上报覆盖不到。
+
+### 8.3 结论
+
+T-014 的"补 `createMcpServer()` 调用"是必要但**不充分**条件。B 方案前置未通过，
+不能据此宣称 B 失败——真正没验证到的是"agent 有页面工具可调"这一状态本身。
+本轮新增 T-016：直接从 `document.modelContext.getTools()` 取可执行工具上报，
+并在登录态变化 / `toolschanged` 时重报，解除 `createMcpServer()` 对上报链的阻塞。
+
+---
+
+## 9. 2026-11-23 第三轮实测：上报链已通，断在 tool_call 下行消费
+
+### 9.1 证据（logs/agentskills-runtime-20261123-214125.log、截图 fail4.png）
+
+- 21:54:26 / 21:54:35 两次 `tools/register` 各成功 **23** 个工具；21:55:34 `tools/list returning 97 tools`，
+  其中含 `query-entity-list` / `navigate_url` / `page-agent-tool`，且日志出现 `Synced frontend tool to Agent ToolManager`。
+  ⇒ **T-016 已实测通过**，B 方案前置（agent 有页面工具可调）成立。
+- 用户场景：Chrome 登录 demo 管理员，火车票查询成功（走脚本/WebFetch），随后用 WebMCP 查 entity 表失败；
+  Edge 登录 test1，天气查询成功。说明聊天与会话隔离正常，问题只在"agent → 页面工具"这一段。
+- 22:30:41 起 agent 直接调用 `page-agent-tool`（browserState、searchTree）与 `query-entity-list`
+  （filter `{"link":{"$contains":"uctoo"}}`），不再新开 9222 浏览器。⇒ 上报链与工具发现都成功。
+- 但四次调用全部 `tool_call timed out`（120s），日志中 **0 次 `WebMCP tool-result request received`**，
+  agent 最终回答"前端通道凡四度逾时…检索未曾发起"。21:57 的 `get_connection_status` 也曾超时，同因。
+
+### 9.2 根因：推到了 /events，却只有 /sse 的监听器
+
+- 后端 `WebMCPToolHelper.executeToolCall` 经 `SSEConnectionManager.pushMessage(sessionId, "tool_call", ...)`
+  下发指令；`pushMessage` 返回 true（日志 `tool_call pushed`），说明 `/events` 订阅确实在线。
+- 本轮 runtime 日志只有 `Events replay (reconnectable SSE) request received`（49 次），
+  **没有一次 `/sse` 连接**。前端 `App.vue:connectSSE()` 监听的正是 `/sse`，从未生效。
+- 真正在用的两条 `/events` 消费端都只处理 `lrt_event`：
+  `composables/useLrtEvent.ts`（EventSource）与 `eventStream.ts`（lrtOnly 模式的 fetch 流）。
+  `tool_call` 帧到达即被丢弃 → 没有执行、没有 `/tool-result` → 后端阻塞到 120s 超时。
+
+### 9.3 结论与修复
+
+这是**断点 2（指令下行消费）**，与已修复的上报链是两件事。新增 T-017：补一条统一
+`tool_call` 下行桥，把 `/events` 的 `tool_call` 帧转成 `next-sdk:tool-call` 交给已启动的
+`tool-executor.ts` 执行；两条 `/events` 订阅都接入并按 callId 去重，避免重复回传。
+
+---
+
+## 10. 第四轮实测：T-017 通过，crontab 失败是"工具晚注册未重报"
+
+### 10.1 证据（同一日志续写至 18294 行，截图 webmcp_operation_half_success.png）
+
+- 23:50 起连续 **21 次 `WebMCP tool-result request received` + `Tool result handled`**，
+  且自 22:39 之后 **0 次 `tool_call timed out`** ⇒ **T-017 实测通过并关闭**。
+- Edge/test1：直接调 `query-entity-list`，agent 返回 link 含 test 的两条记录（截图右侧），
+  全程不新开 9222；说明"上报 → 发现 → 下发 → 执行 → 回传"整条闭环成立。
+- Chrome/demo：agent 用 `navigate_url` 进 crontab 页后 `page-agent-tool` 报 404，
+  随后多次用 `fetch('/api/v1/uctoo/crontab?limit=1&page=1')` 得到 404，
+  最终自述"crontab 前端管理页未生成、后端 CRUD 路由未注册"。
+- 但日志 :16187 显示 23:47:12 页面正常请求 `GET /api/v1/uctoo/crontab/10/1` 且通过权限校验；
+  截图左侧 crontab 表也有真实数据。⇒ agent 的"后端未注册"结论是**用错分页 URL 形状**导致的误判。
+
+### 10.2 真正的 crontab 断链
+
+1. **页面工具没进工具清单**：全日志 `query-crontab-list` **0 次命中**；`tools/register` 始终是
+   23 个工具（含 `query-entity-list`）。crontab-table.vue 明明在 `onMounted` 调
+   `registerPageTool({ handlers: { 'query-crontab-list': ... } })`，但没有触发重报。
+2. **重报监听挂错事件**：`@mcp-b/webmcp-polyfill` 的 `notifyToolsChanged()` 在**主 context**
+   派发 `toolchange`，而 `toolschanged` 只派发在 `navigator.modelContextTesting`（testingShim）。
+   T-016 的 App.vue 只监听 `document.modelContext` 的 `toolschanged` → 永远收不到。
+   entity 工具之所以在清单里，是因为 entity 页在启动首轮上报前就已挂载（子 onMounted 早于父）。
+3. **即便注册了也拿不到数据**：crontab 的 `query-crontab-list` 没有 `tools` 元数据
+   （agent 只看到空 schema），只支持 `equals` 过滤（用户要"名称包含 test"），
+   且只返回"查询成功，页码 X"，不返回任何行数据。
+
+### 10.3 次生问题
+
+- `navigate_url` 到 `/vue-pro/database/uctoo/crontab` 落到 404，而用户从菜单打开同一路由正常：
+  动态菜单路由尚未就绪时 catch-all 抢先匹配。
+- 技能文案缺少 v4 分页路径提示，导致 agent 用 `?limit=&page=` 探测并误判后端缺失。
+
+### 10.4 实测收敛（2026-11-24）
+
+用户重编 web 后复测：Chrome/Edge、管理员/普通用户均可正确通过 WebMCP 操作 web 应用。
+T-018 的三项根因（工具变更监听接错事件、crontab 工具无元数据/无数据返回、navigate_url 404）
+均已被修复覆盖，无残留现象。
+
+补充根因一条：本轮曾出现 web 白屏，控制台 `Cannot access 'constant' before initialization at index.ts:12:8`。
+系路由模块循环依赖 `router/index → constant → 布局 → store → router/index` 使 Rollup 把
+`constant` 定义排到 `createRouter` 之后（产物中使用点 11313275 < 定义点 11365999）造成 TDZ。
+已通过将 `DefaultLayout` / `PublicLayout` 改为异步组件断环解决；这是 T-018 能被实测的前提。

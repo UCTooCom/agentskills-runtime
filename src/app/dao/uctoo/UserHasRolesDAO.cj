@@ -365,4 +365,20 @@ ${arg(entity.userId)},
             DELETE FROM user_has_roles WHERE user_id = ${arg(userId)}
         ''').delete
     }
+
+    /**
+     * 根据角色ID反查持有该角色的用户关联（P3-T25 缓存失效用）。
+     *
+     * 用途：角色授权变更（role_has_permission）时，需要找出所有受影响的
+     * 用户，以便打掉他们的能力交集缓存（缓存键为 `user|def`）。
+     *
+     * @param roleId 角色ID
+     * @return 用户角色关联列表
+     */
+    func findUserHasRolesByRoleId(roleId: String): ArrayList<UserHasRolesPO> {
+        executor.setSql('''
+            SELECT * FROM user_has_roles
+            WHERE role_id = ${arg(roleId)} AND deleted_at IS NULL
+        ''').list<UserHasRolesPO>()
+    }
 }

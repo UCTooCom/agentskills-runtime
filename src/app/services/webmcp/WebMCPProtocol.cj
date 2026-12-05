@@ -10,7 +10,7 @@ import magic.skill.parallel.SkillAutoInjector
 import magic.core.model.{ChatModel, ChatRequest}
 import magic.model.ModelManager
 // 图片投递策略需要读通道申报的能力位（llm_channel.capabilities），真相在注册表而非前端。
-import magic.model.channel.ChannelRegistry
+import magic.model.channel.{ChannelRegistry, ChannelService}
 import magic.core.message.{Message, MessageRole, Conversation}
 import magic.skill.SkillAwareAgent
 import magic.agent_executor.react.ReactExecutor
@@ -83,6 +83,9 @@ public class WebMCPProtocol {
     private var _menuDataProvider: ?MenuDataProvider = None
     // 当前用户 ID（由 setSessionInfo 设置，供 MenuDataProvider 查询用户菜单）
     private var _userId: String = ""
+    // 是否要求登录后才可聊天：仅 web 聊天路径（3 参构造）为 true。
+    // MCP/AIP 互联路径（2 参构造）的 userId 本来就为空，属正常身份，不能拦截。
+    private var _loginRequired: Bool = false
     // 会话上下文（共享实例）：构造 agent 时注入同一引用，setSessionInfo 更新其字段，
     // 使长程任务等工具在每次请求都能拿到真实 userId / sessionId / agentId。
     private var _sessionContext: AgentSessionContext = AgentSessionContext(userId: "", sessionId: "", agentId: "")
@@ -140,6 +143,8 @@ public class WebMCPProtocol {
     public init(skillManager: ?SkillManager, chatModel: ?ChatModel, agentDef: ?AgentDefinition) {
         this._skillManager = skillManager
         this._chatModel = chatModel
+        // web 聊天路径：未登录用户只给确定性提示，不调用模型。
+        this._loginRequired = true
         
         if (skillManager.isSome() && chatModel.isSome()) {
             let executor = ReactExecutor(loop: Config.chatReactSteps)
@@ -1502,8 +1507,20 @@ public class WebMCPProtocol {
 
     private func handleCompletionComplete(obj: JsonObject): String {
         let requestId = obj.get("id")
+        // T-H2：本轮请求标识 —— 供 SSE 事件桥做「同槽并发保护」与「定向清理」。
+        let runRequestId = match (requestId) {
+            case Some(v) => v.toJsonString()
+            case None => ""
+        }
 
         LogUtils.info("WebMCP handling completion/complete request")
+
+        // 未登录拦截（web 聊天路径专用）：不调模型，直接返回带登录链接的确定性响应。
+        // 判据是 _loginRequired 而非仅 _userId 为空 —— MCP/AIP 互联路径 userId 恒空，
+        // 它们由 2 参构造创建，_loginRequired=false，不受影响。
+        if (this._loginRequired && this._userId.isEmpty()) {
+            return buildLoginRequiredResponse(requestId)
+        }
 
         // 获取请求参数
         let params = obj.get("params")
@@ -1640,11 +1657,13 @@ public class WebMCPProtocol {
                     // 的内容，由 MainAgentPromptResolver 随 systemPrompt 一起带入。
 
                     // 加载历史上下文（用于多轮对话）
+                    // T-H1 / REQ-UTC-13：按 (userId, sessionId) 分区读取。
+                    // 旧实现只按 agentId 取「最近一条」→ 同一 MAIN agent 下所有用户共享历史。
                     let checkpointManager = CheckpointManager()
                     var conversation: ?Conversation = None
                     if (!_agentId.isEmpty()) {
-                        if (let Some(historyMessages) <- checkpointManager.loadLatestCheckpoint(_agentId)) {
-                            LogUtils.info("WebMCPProtocol: loaded ${historyMessages.size} historical messages for agent ${_agentId}")
+                        if (let Some(historyMessages) <- checkpointManager.loadLatestCheckpoint(_agentId, _sessionId, _userId)) {
+                            LogUtils.info("WebMCPProtocol: loaded ${historyMessages.size} historical messages for agent ${_agentId}, session ${_sessionId}")
                             if (historyMessages.size > 0) {
                                 // 创建对话历史
                                 conversation = Some(Conversation())
@@ -1664,7 +1683,8 @@ public class WebMCPProtocol {
                     // 图片以 dataURL 列表随请求下行，由 ChatModel 序列化为 image_url 块。
                     let (mergedMessage, attachmentSummary) = mergeIngestedFiles(userMessage, requestFiles)
                     let agentRequest = AgentRequest(mergedMessage, conversation: conversation,
-                        images: requestImages, files: requestFiles, attachmentSummary: attachmentSummary)
+                        images: requestImages, files: requestFiles, attachmentSummary: attachmentSummary,
+                        toolInvokeTier: Some("chat"))
 
                     // v13修复：启动progress定时器，定期发送SSE progress通知，防止前端超时
                     // 根因：agent.chat同步执行ReAct循环可能耗时15分钟，前端resetTimeoutOnProgress需要progress通知才生效
@@ -1687,12 +1707,45 @@ public class WebMCPProtocol {
                     }
 
                     // v16 实时思维链：初始化SSEEventBridge，在ReAct执行过程中实时推送reasoning到SSE
-                    SSEEventBridge.instance.initialize(_sseConnectionManager, _sessionId)
+                    // T-H2：登记本轮 requestId，同槽并发时不再覆盖分槽、不再重置计数
+                    SSEEventBridge.instance.initialize(_sseConnectionManager, _sessionId, requestId: runRequestId)
 
-                    let agentResponse = agent.chat(agentRequest)
+                    // T-H2：agent.chat 抛异常时必须释放分槽，否则该 sid 会被「陈旧占用」
+                    // 永久焊死，后续同槽请求一律被判并发冲突（表现为该用户聊天彻底不可用）。
+                    //
+                    // 仓颉异常层次：`Error` 与 `Exception` 是**平行基类**（各自 <: ToString），
+                    // `agent.chat` 抛出的是 `Exception` 子类（ModelException / ToolException /
+                    // AgentCancelException），故这里必须 catch `Exception`；
+                    // `catch (e: Error)` 既捕不到业务异常，也不能 `throw`（throw 只接受 Exception 子类型）。
+                    //
+                    // finally 兜底：即使异常逃出本函数（外层还有 catch），分槽也一定被释放。
+                    let agentResponse = try {
+                        agent.chat(agentRequest)
+                    } catch (e: Exception) {
+                        stopProgress.store(true)
+                        LogUtils.error("WebMCPProtocol: agent.chat 异常: session=${_sessionId}, requestId=${runRequestId}, err=${e.message}")
+                        throw e
+                    } finally {
+                        // T-H2：按 requestId 定向清理，不会误删同槽并发那一轮的槽。
+                        SSEEventBridge.instance.clear(_sessionId, requestId: runRequestId)
+                    }
 
-                    // v16 实时思维链：清理SSEEventBridge，停止推送
-                    SSEEventBridge.instance.clear()
+                    // T-H1 / REQ-UTC-13：本轮历史按 (userId, sessionId) 分区落库。
+                    // 放在 clear 之后：此时 execution 已完整，且不影响事件推送。
+                    try {
+                        let savedId = checkpointManager.saveCheckpoint(
+                            _agentId,
+                            agentResponse.execution,
+                            None<String>,
+                            _sessionId,
+                            _userId
+                        )
+                        if (!savedId.isEmpty()) {
+                            LogUtils.info("WebMCPProtocol: session checkpoint saved, contextId=${savedId}")
+                        }
+                    } catch (e: Exception) {
+                        LogUtils.warn("WebMCPProtocol: 保存会话历史失败（不影响本轮回复）: ${e.message}")
+                    }
 
                     // 停止progress定时器
                     stopProgress.store(true)
@@ -1734,8 +1787,31 @@ public class WebMCPProtocol {
                 } else {
                     responseContent = "Error: Chat model not available"
                 }
-            } catch (e: Error) {
-                LogUtils.error("WebMCP completion error: ${e.toString()}")
+            } catch (e: Exception) {
+                // 仓颉异常层次：`Error` 与 `Exception` 是**平行基类**（各自 <: ToString），
+                // `agent.chat` / `cm.create` 抛出的是 `Exception` 子类
+                // （ModelException / ToolException / AgentCancelException …）。
+                // 原来的 `catch (e: Error)` 捕不到任何业务异常 —— 一旦模型报错，
+                // 异常会直接逃出本函数（既拿不到统一错误文案，也让上层失去兜底点）。
+                // 故改为 catch `Exception`。
+                LogUtils.error("WebMCP completion error: ${e.message}")
+                // T042-E-③：聊天失败 ⇒ 回写通道健康。
+                // 【为什么在这里回写】探活周期已降到 1 小时（只作兜底），
+                // 「用户这次聊天为什么失败」是健康状态最准的信号 —— 用户正在用这个通道，
+                // 失败就发生在通道上，不是推测出来的。
+                // 通道 code 按精度取：请求级模型 > agent 当前模型 > 默认模型。
+                var agentModel: Option<ChatModel> = None<ChatModel>
+                if (let Some(a) <- this._agent) {
+                    agentModel = Some(a.model)
+                }
+                ChannelService.shared().reportFailure(
+                    ChannelService.shared().resolveChannelCode(
+                        first: requestChatModel,
+                        second: agentModel,
+                        third: this._chatModel
+                    ),
+                    e.message
+                )
                 responseContent = "Error: Failed to generate response from model"
             }
         }
@@ -1788,8 +1864,20 @@ public class WebMCPProtocol {
      */
     public func handleCompletionCompleteStream(obj: JsonObject): String {
         let requestId = obj.get("id")
+        // T-H2：本轮请求标识 —— 供 SSE 事件桥做「同槽并发保护」与「定向清理」。
+        let runRequestId = match (requestId) {
+            case Some(v) => v.toJsonString()
+            case None => ""
+        }
 
         LogUtils.info("WebMCP handling completion/complete request (stream)")
+
+        // 未登录拦截（web 聊天路径专用）：短路发生在任何 SSE 事件桥注册之前，
+        // 返回值由 WebMCPController 统一推成 response.completed，
+        // 前端 eventStream.ts 从 result.completion.values 兜底渲染气泡。
+        if (this._loginRequired && this._userId.isEmpty()) {
+            return buildLoginRequiredResponse(requestId)
+        }
 
         // 获取请求参数（与 handleCompletionComplete 共用解析逻辑）
         let params = obj.get("params")
@@ -1920,11 +2008,12 @@ public class WebMCPProtocol {
         // 策略性提示词（交付约束等）由 AGENTS.md 承载，随 agent.systemPrompt 一并带入，不在此注入。
 
         // 加载历史上下文（用于多轮对话）
+        // T-H1 / REQ-UTC-13：按 (userId, sessionId) 分区读取。
         let checkpointManager = CheckpointManager()
         var conversation: ?Conversation = None
         if (!_agentId.isEmpty()) {
-            if (let Some(historyMessages) <- checkpointManager.loadLatestCheckpoint(_agentId)) {
-                LogUtils.info("WebMCPProtocol stream: loaded ${historyMessages.size} historical messages for agent ${_agentId}")
+            if (let Some(historyMessages) <- checkpointManager.loadLatestCheckpoint(_agentId, _sessionId, _userId)) {
+                LogUtils.info("WebMCPProtocol stream: loaded ${historyMessages.size} historical messages for agent ${_agentId}, session ${_sessionId}")
                 if (historyMessages.size > 0) {
                     conversation = Some(Conversation())
                     var i = 0
@@ -1941,7 +2030,8 @@ public class WebMCPProtocol {
         // 创建 Agent 请求（流式分支同样携带多模态，避免两条路径行为不一致）
         let (mergedMessage, attachmentSummary) = mergeIngestedFiles(userMessage, requestFiles)
         let agentRequest = AgentRequest(mergedMessage, conversation: conversation,
-            images: requestImages, files: requestFiles, attachmentSummary: attachmentSummary)
+            images: requestImages, files: requestFiles, attachmentSummary: attachmentSummary,
+            toolInvokeTier: Some("chat"))
 
         // 本轮开始：清掉上一轮残留的取消标志。
         // 取消标志（cancelFlags）是会话级的，不随某一轮执行结束而自动清除；
@@ -1966,7 +2056,8 @@ public class WebMCPProtocol {
         }
 
         // 初始化 SSEEventBridge（在 ReAct 执行过程中实时推送 reasoning 到 SSE）
-        SSEEventBridge.instance.initialize(_sseConnectionManager, _sessionId)
+        // T-H2：登记本轮 requestId，同槽并发时不再覆盖分槽、不再重置计数
+        SSEEventBridge.instance.initialize(_sseConnectionManager, _sessionId, requestId: runRequestId)
 
         // ── Ch9：长程任务意图路由（Ch0.5 遗留项在此落地）─────────────────
         // 用户以显式前缀表达"这是一个长程任务"时，不走普通 ReAct，
@@ -1979,6 +2070,10 @@ public class WebMCPProtocol {
         // 显式前缀把触发权交回用户，代价是用户要多打四个字——
         // 相对"误触发"的代价，这个交换是划算的。
         if (let Some(goal) <- extractLrtGoal(userMessage)) {
+            // T-H2：此分支提前返回，必须先释放本轮占用的分槽，
+            // 否则该 sid 会一直被标记为「有在途运行」，后续同槽请求全部被判并发冲突。
+            SSEEventBridge.instance.clear(_sessionId, requestId: runRequestId)
+            stopProgress.store(true)
             return handleLongRunningTaskRoute(goal, requestId)
         }
 
@@ -2022,6 +2117,16 @@ public class WebMCPProtocol {
                 responseContent = "Agent execution cancelled: ${e.reason}"
             } catch (e: Exception) {
                 LogUtils.error("WebMCPProtocol stream: agent execution error: ${e.message}")
+                // T042-E-③：流式聊天失败 ⇒ 同样回写通道健康（与同步分支同一入口）。
+                // 流式是用户的主聊天入口，失败最常发生在这里。
+                ChannelService.shared().reportFailure(
+                    ChannelService.shared().resolveChannelCode(
+                        first: requestChatModel,
+                        second: Some(agent.model),
+                        third: this._chatModel
+                    ),
+                    e.message
+                )
                 responseContent = "Error: Failed to generate response from model"
                 // SSE 推送 response.failed
                 if (_sseConnectionManager.isSome()) {
@@ -2040,18 +2145,40 @@ public class WebMCPProtocol {
                 }
             } catch (_: Exception) {}
 
+            // T-H1 / REQ-UTC-13：本轮历史按 (userId, sessionId) 分区落库。
+            // 流式路径的 execution 从 asyncResponse 取（与上面 reasoning 提取同一份对象）。
+            try {
+                let savedId = checkpointManager.saveCheckpoint(
+                    _agentId,
+                    asyncResponse.execution,
+                    None<String>,
+                    _sessionId,
+                    _userId
+                )
+                if (!savedId.isEmpty()) {
+                    LogUtils.info("WebMCPProtocol stream: session checkpoint saved, contextId=${savedId}")
+                }
+            } catch (e: Exception) {
+                LogUtils.warn("WebMCPProtocol stream: 保存会话历史失败（不影响本轮回复）: ${e.message}")
+            }
+
             LogUtils.debug("WebMCP completion stream response: ${responseContent}")
         } catch (e: Exception) {
             LogUtils.error("WebMCPProtocol stream: asyncChat failed: ${e.message}")
             // 降级为同步 chat()
-            SSEEventBridge.instance.clear()
+            // T-H2：定向清理，避免误删同槽并发那一轮的槽。
+            // 注意必须在调用 handleCompletionComplete **之前**清理 ——
+            // 降级路径会用同一个 sid 重新 initialize，不先清会被判成「同槽并发冲突」。
+            SSEEventBridge.instance.clear(_sessionId, requestId: runRequestId)
             stopProgress.store(true)
             return handleCompletionComplete(obj)
+        } finally {
+            // T-H2：无论正常结束、异常降级，还是非 Exception 的 Error 直接逃逸，
+            // 分槽都一定被释放 —— 否则该 sid 会被「陈旧占用」永久焊死。
+            // 按 requestId 定向清理，不会误删同槽并发那一轮的槽。
+            SSEEventBridge.instance.clear(_sessionId, requestId: runRequestId)
+            stopProgress.store(true)
         }
-
-        // 清理 SSEEventBridge，停止 progress 定时器
-        SSEEventBridge.instance.clear()
-        stopProgress.store(true)
 
         // 异步同步 Agent 状态到数据库
         spawn {
@@ -2455,6 +2582,39 @@ public class WebMCPProtocol {
         } else {
             return value.toString()
         }
+    }
+
+    /**
+     * 未登录时的确定性响应：不调用模型，直接给出提示与登录页链接。
+     *
+     * 沿用既有 completion.values 结构 —— 前端 eventStream.ts 的 response.completed
+     * 分支在本轮无文本 delta 时会把 values 拼成气泡，TinyRobotChat 的 linkify
+     * 会把其中的登录 URL 渲染成可点击链接。链路两侧均已就位，无需前端改动。
+     */
+    private func buildLoginRequiredResponse(requestIdOpt: Option<JsonValue>): String {
+        var baseUrl = "http://localhost:3031"
+        if (let Some(url) <- getVariable("FRONTEND_URL")) {
+            if (!url.isEmpty()) {
+                baseUrl = url
+            }
+        }
+        // FRONTEND_LOGIN_PATH 自带前导斜杠，baseUrl 若以斜杠结尾就去掉它，避免拼出双斜杠。
+        let loginUrl = if (baseUrl.endsWith("/")) {
+            baseUrl + "vue-pro/login"
+        } else {
+            baseUrl + FRONTEND_LOGIN_PATH
+        }
+        LogUtils.info("[WebMCPProtocol] login-required short-circuit, redirect to ${loginUrl}")
+
+        let values = JsonArray()
+        values.add(JsonString("请先登录后继续使用。登录链接：${loginUrl}"))
+        let completion = JsonObject()
+        completion.put("values", values)
+        completion.put("total", JsonInt(1))
+        completion.put("hasMore", JsonBool(false))
+        let result = JsonObject()
+        result.put("completion", completion)
+        return createSuccessResponse(result, requestIdOpt)
     }
 
     /**

@@ -167,7 +167,8 @@
 - **入口**：聊天输入框右下角显示当前通道按钮，点击弹出通道下拉列表（产品参考截图 `chatComponent.png`）。
 - **目录内容**：仅 `status=enabled` 且 `scopes` 含 `"user"` 的通道，展示显示名 / 图标 / 能力标签 / 当前选中标记；可附定价倍率与运营标签（如「夜间免费」，数据源 `model_pricing` / 运营配置，可为空）。
 - **切换语义**：用户选择随**下一条聊天请求**显式传给 `webmcp/mcp`（`model: "<channel>:<modelId>"`，保持严格 `provider:model` 语义、不猜通道），在请求边界生效；进行中流式会话沿用 REQ-DMC-004 的 drain 语义。前端记住用户上次选择，新会话默认沿用。
-- **权限与数据边界**：走独立的**只读目录 API**（不含 base_url / secret_ref / 健康等管理字段），普通用户角色可读；**不经** `llm_channel` 管理 API（那是管理员控制面，见 design §1 对接边界）。
+- **权限与数据边界**：走独立的**只读目录 API**（不含 base_url / secret_ref / api_key / config 等连接与密钥类管理字段），普通用户角色可读；**不经** `llm_channel` 管理 API（那是管理员控制面，见 design §1 对接边界）。
+- **状态与健康字段（2026-11-28 修订）**：`status`（配置态）与 `health` / `probe_at`（UMI 同构健康快照）属用户面可返回字段。后端写准 health（含空密钥/缺 model 的失败快照），前端按 `status=enabled` 且 `health` 成功才亮绿灯，并用 `health.detail` 展示原因；不再用 status 单独代表可用性。
 - **范围边界（重要）**：本需求**只支持切换具体大模型通道**。「快速 / 均衡 / 极致」这类**组合通道**（把多个具体通道按场景打包成一档的预设路由）不在本 spec 范围，归 `laya-system1-integration` 关联工程后续实现（见 design §12）。
 
 ---

@@ -174,6 +174,70 @@ public class LrtPersistService {
         }
     }
 
+    /// 按条件统计记录数（**只要数字，不要行正文**）
+    ///
+    /// 2026-11-29 OOM 修复（P0-3）：原实现是「拉 N 行回来在插件侧数个数」，
+    /// 而 `agent_contexts` 每行的 `messages` 列存着**整轮对话全文**（单行可达数 MB），
+    /// 拉 500 行只为数个数 ⇒ 数百 MB 常驻内存 ⇒ OutOfMemoryError。
+    /// 宿主 host.db 的 `count` 操作在 SQL 侧聚合，只回一个数字，内存占用与行数无关。
+    ///
+    /// 口径说明：本方法只做聚合，不改变调用方原有的 where 语义。
+    public static func countWhere(
+        table: String,
+        whereClause: String,
+        userId: String,
+        permArr: ArrayList<JsonValue>
+    ): Int64 {
+        let ctxOpt = LrtPersistService.ctx
+        match (ctxOpt) {
+            case None => return 0
+            case Some(ctx) =>
+                let queryParam = HashMap<String, JsonValue>()
+                queryParam["operation"] = JsonValue.String("count")
+                queryParam["table"] = JsonValue.String(table)
+                queryParam["where"] = JsonValue.String(whereClause)
+                if (!userId.isEmpty()) {
+                    queryParam["userId"] = JsonValue.String(userId)
+                }
+                if (permArr.size > 0) {
+                    queryParam["permissions"] = JsonValue.Array(permArr)
+                }
+                let queryArgs = Array<JsonValue>(1, { _ => JsonValue.Null })
+                queryArgs[0] = JsonValue.from(queryParam)
+                let queryResult = ctx.invoke<JsonValue, JsonValue>("host.db", "count", queryArgs)
+                match (queryResult) {
+                    case JsonValue.Map(qFields) =>
+                        match (qFields.get("count")) {
+                            case Some(JsonValue.Number(n)) => return Int64(n)
+                            case _ => ()
+                        }
+                    case _ => ()
+                }
+                return 0
+        }
+    }
+
+    /// 过滤键白名单校验：只允许字母 / 数字 / `-` / `_` / `.` / `:`。
+    ///
+    /// 与宿主 `CheckpointManager.isSafePartitionKey` 同款口径（fail-closed，不做清洗后继续）。
+    /// 依据：taskId / agentId 最终会被拼进 SQL 的 WHERE 子句，不校验即构成注入面。
+    public static func isSafeKey(raw: String): Bool {
+        if (raw.isEmpty()) {
+            return false
+        }
+        for (b in raw) {
+            let code = Int64(b)
+            let isDigit = (code >= 48 && code <= 57)
+            let isUpper = (code >= 65 && code <= 90)
+            let isLower = (code >= 97 && code <= 122)
+            let isSeparator = (code == 45 || code == 95 || code == 46 || code == 58)
+            if (!isDigit && !isUpper && !isLower && !isSeparator) {
+                return false
+            }
+        }
+        return true
+    }
+
     // ── 通用 INSERT ─────────────────────────────────────────────────
 
     public static func insert(

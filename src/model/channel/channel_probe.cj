@@ -316,10 +316,84 @@ public class ChannelProbe {
     }
 
     /**
-     * 对所有非 disabled 通道跑一次轻量健康探活（chat 枪），写 llm_channel_health 历史与通道 health 快照。
-     * 连续失败达阈值（3 次）置 degraded（从 catalog 摘除）；恢复后自动归位 enabled。
+     * 周期健康探活（低频兜底，dynamic-model-channel T042）。
+     *
+     * 【只探「配置完整」的通道】配置缺失（密钥为空 / 缺 default_model）的通道
+     * 探了也必然失败，纯属浪费：原实现每轮给这类通道各写一次 DB + 打一行 WARN，
+     * 21 通道场景下日均 27,360 次写 + 27,360 行日志噪音，零信息量。
+     * 它们的健康快照改由「配置变更时」与「runtime 启动时」刷新
+     * （见 `ChannelRegistry.probeChangedChannels`），那才是唯一真正会改变配置的时刻 ——
+     * 既消掉了噪音，又不会留下「旧 ok=true 绿灯残留」（T039-A 关心的问题）。
+     *
+     * 熔断判定统一走 `ChannelService.applyOutcome`，与事件驱动的失败回写共用同一套逻辑，
+     * 不会出现「探活说 degraded、事件回写说 enabled」互相打架。
      */
     public func probeHealthAll(): Unit {
+        this.probeChannels(false)
+    }
+
+    /**
+     * 用**显式凭证**探活一个通道并写回结果（T042-E-①/② 的执行端）。
+     *
+     * 【为什么凭证由调用方传入，而不是这里自己去 ChannelRegistry.shared() 取】
+     * 调用方是 `ChannelRegistry.load()`，而 `load()` 处在 **ChannelRegistry 自身静态初始化
+     * 的可达链**上：
+     *
+     * ```text
+     *   ChannelRegistry.INSTANCE = ChannelRegistry()
+     *     └─ init() 里 subscribe 的事件回调 → this.refresh() → load()
+     *          └─ probeChangedChannels() → spawn { … } → 本方法
+     * ```
+     *
+     * 若本方法再经 `ChannelRegistry.shared()` 取凭证，这条链就回到了
+     * `ChannelRegistry.INSTANCE` 本身 —— 编译器会直接报
+     * `global/static variable 'INSTANCE' is used before initialization during initializing 'INSTANCE'`。
+     *
+     * ⇒ 由注册表自己（实例方法 `this.resolveSecret` / `this.resolveBaseUrl`）把凭证解出来传进来，
+     * **断开自引用**，同时后台线程也顺带省掉了每轮的全表 SELECT（凭证直接来自内存快照）。
+     *
+     * @param code 通道 code
+     * @param baseUrl 通道 base_url（空串视为未配置）
+     * @param apiKey 明文密钥（空串 = 未配置）
+     * @param modelId 默认模型（空串 = 未配置）
+     */
+    public func probeWithCredentials(code: String, baseUrl: String, apiKey: String, modelId: String): Unit {
+        try {
+            if (code.isEmpty()) {
+                return
+            }
+            // 取个短别名：下面 `applyOutcome(modelId: Some(mid))` 用的是命名参数，
+            // 写成 `modelId: Some(modelId)` 会与形参同名，读起来容易看错。
+            let mid = modelId
+            // 配置缺失属「没配」而非「provider 挂了」——
+            // 不计入熔断计数、不翻转 status（T039-A 口径），只如实写一条失败快照。
+            if (apiKey.isEmpty() || mid.isEmpty()) {
+                let reason = if (apiKey.isEmpty()) { "secret_unavailable" } else { "model_missing" }
+                LogUtils.info("ChannelProbe.probeWithCredentials ${code}：配置缺失（${reason}），写失败健康快照")
+                // 不写健康历史表：那不是一次真实探测，历史表只记真实请求的结果。
+                ChannelService.shared().applyOutcome(
+                    code, false, reason, recordHistory: false, countFailure: false
+                )
+                return
+            }
+            let (ok, detail) = gunChat(baseUrl, apiKey, mid)
+            ChannelService.shared().applyOutcome(code, ok, detail, modelId: Some(mid))
+        } catch (e: Exception) {
+            LogUtils.error("ChannelProbe.probeWithCredentials(${code}) 失败：${e.message}")
+        }
+    }
+
+    /**
+     * 探活主体（周期兜底路径）。
+     *
+     * 【为什么不自己解析凭证】本方法会经 `ChannelRegistry.shared()` 取凭证，
+     * 因此**不能**被 `ChannelRegistry.load()` 直接调用（会形成上面注释里说的静态初始化自引用）。
+     * 周期兜底由 `main.cj` 的调度器调用，不在注册表的初始化链上，安全。
+     *
+     * @param includeUnconfigured 是否处理配置缺失（密钥为空 / 缺模型）的通道
+     * @param onlyCode 只探这一个通道；空串表示全部
+     */
+    private func probeChannels(includeUnconfigured: Bool, onlyCode!: String = ""): Unit {
         try {
             let channels = ChannelService.shared().listChannels()
             for (ch in channels) {
@@ -327,73 +401,20 @@ public class ChannelProbe {
                     continue
                 }
                 let code = ch.code
-                let baseUrl = ChannelRegistry.shared().resolveBaseUrl(code)
+                if (!onlyCode.isEmpty() && code != onlyCode) {
+                    continue
+                }
                 let apiKey = ChannelRegistry.shared().resolveSecret(code)
-                // P1 空密钥通道跳过防护：未配置密钥的通道（含 cookie/SSO 等 host 侧不持有 Key 的网关）无法完成
-                // OpenAI 兼容探活，发出必 401 噪音。跳过 curl，不计入 failStreak、不翻转状态（属配置缺失非服务故障）。
-                if (apiKey.isEmpty()) {
-                    LogUtils.warn("ChannelProbe.probeHealthAll 跳过 ${code}：secret 为空，未配置密钥无法探活")
-                    continue
-                }
                 let mid = ch.defaultModel.getOrDefault({ => "" })
-                // P1 缺 model 通道跳过防护：未配置 default_model 的通道无法执行健康探活，
-                // 跳过 curl 以免产生 400 噪音；不计入 failStreak（属配置缺失而非服务故障），不翻转状态。
-                if (mid.isEmpty()) {
-                    LogUtils.warn("ChannelProbe.probeHealthAll 跳过 ${code}：default_model 为空，无法探活")
+                if ((apiKey.isEmpty() || mid.isEmpty()) && !includeUnconfigured) {
                     continue
                 }
-                let (ok, detail) = gunChat(baseUrl, apiKey, mid)
-                writeHealth(ch, mid, ok, detail)
-
-                // 读取上一次 failStreak（存在 health JSON 中）
-                var streak = 0
-                if (!ch.health.isEmpty()) {
-                    streak = readFailStreak(ch.health)
-                }
-                if (ok) {
-                    streak = 0
-                } else {
-                    streak = streak + 1
-                }
-                // 写回新的 health（含 failStreak）
-                var healthMap = HashMap<String, JsonValue>()
-                healthMap.add("ok", JsonBool(ok))
-                healthMap.add("detail", JsonString(truncate(detail, 500)))
-                healthMap.add("failStreak", JsonInt(Int64(streak)))
-                healthMap.add("checked_at", JsonString(DateTime.now().toString()))
-                ChannelService.shared().applyProbeResult(code, ch.capabilities, JsonObject(healthMap).toJsonString())
-
-                // 状态机：连续失败 >=3 -> degraded；恢复且曾 degraded -> enabled
-                let newStatus = if (streak >= 3) {
-                    "degraded"
-                } else if (ok && ch.status == "degraded") {
-                    "enabled"
-                } else {
-                    ch.status
-                }
-                if (newStatus != ch.status) {
-                    ChannelService.shared().applyHealthStatus(code, newStatus)
-                    LogUtils.info("ChannelProbe.probeHealthAll: ${code} 状态 ${ch.status} -> ${newStatus} (failStreak=${streak})")
-                }
+                let baseUrl = ChannelRegistry.shared().resolveBaseUrl(code)
+                this.probeWithCredentials(code, baseUrl, apiKey, mid)
             }
         } catch (e: Exception) {
             LogUtils.error("ChannelProbe.probeHealthAll 失败：${e.message}")
         }
-    }
-
-    private func readFailStreak(healthJson: String): Int64 {
-        try {
-            let root = JsonValue.fromStr(healthJson)
-            if (root is JsonObject) {
-                let obj = root.asObject()
-                if (let Some(v) <- obj.get("failStreak")) {
-                    if (v is JsonInt) {
-                        return v.asInt().getValue()
-                    }
-                }
-            }
-        } catch (_: Exception) {}
-        return 0
     }
 
     // ==================== 三枪私有实现 ====================

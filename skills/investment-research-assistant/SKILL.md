@@ -280,7 +280,7 @@ python scripts/save_report_to_db.py --report output/brief/2026-08-07.md --factor
 
 ## 复用产品体系能力
 
-本技能最大化复用 AgentSkills Runtime 产品体系已有能力：
+本技能最大化复用 AgentSkills-runtime 产品体系已有能力：
 
 | 能力 | 复用方式 |
 |------|---------|

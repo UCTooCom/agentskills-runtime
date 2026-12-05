@@ -173,3 +173,72 @@ registerPageAgentTool({ a11yConfig: { blacklist: ['.chat-add-window', '.chat-add
 | P3 | 评估引入 adapter policy 的可行性（先确认 next-sdk 是否暴露配置入口） | 待勘察 |
 
 **仍未验证（与本文无关但影响验收）**：`npm start` 运行时链路（`[tool-executor] 已启动` / `[pagetool] registerPageAgentTool 已初始化`）+ 验收句端到端；T-005 后端工具同步（`builtin:true` 是否把页面级 `query-entity-list` 同步进 Agent ToolManager）。
+
+---
+
+## 五、2026-11-23 复核补记：T-005 工具同步的最终结论
+
+本文末尾原列"仍未验证"项：
+> T-005 后端工具同步（`builtin:true` 是否把页面级 `query-entity-list` 同步进 Agent ToolManager）。
+
+2026-11-23 已完成验证，**结论：否，页面级工具未同步进 Agent ToolManager**。证据链：
+- 日志 `tools/list returning 75 tools`（L3871/L9685）中无 `query-entity-list` / `navigate_url`；
+- 日志 `tools/register` 请求 0 次；
+- 根因：`mcp-servers/index.ts:33 createMcpServer()` 在主应用（`App.vue`/`main.ts`）从未调用，
+  导致 `registeredTools` Map 为空 → `useWebmcpChatRuntime.ts:367` 早退 → `tools/register` 永不发出。
+
+即 OpenTiny 官方"页面注册业务工具 → agent 可调"的链路，本实现**前端注册段做了、上报段断了**。
+这与本文 §四「架构层面的一处本质差异（执行位置在后端）」一致 —— 跨进程那一跳的上报环节尚未打通。
+
+修复方向：补 `createMcpServer()` 调用 + transport 配对，详见 `research.md §7.1`、
+`problem-analysis.md §7.3`。修复后重跑本文 §五的两个待验证项。
+
+---
+
+## 六、2026-11-23 第二轮复核：补调用后仍未打通，修正上报源
+
+用户重编 web（dist 09:15，含 T-014 代码）后复测：runtime `logs/agentskills-runtime-20261123-092306.log`
+中 `tools/register` 仍为 **0 次**，`tools/list` 无页面工具，agent 继续用 `webmcp-cli` 新开 9222 Chrome
+（截图 `webmcp_operation_fail2.png` / `fail3.png`）。
+
+因此 §五给出的修复方向需修正：
+- `createMcpServer()` 填充的 `registeredTools` Map **不是 OpenTiny 官方意义上的页面工具注册表**；
+  官方链路的执行端是 `document.modelContext`（polyfill / 扩展注入），`tool-executor.ts` 也只从它查描述符。
+- 正确的上报源是 `mc.getTools()`（polyfill 返回 `{name, description, inputSchema(JSON 字符串)}`），
+  Map 只补 `route`。另需覆盖两个时机：登录态变化（启动期无 token）与 `toolschanged`（页面级工具晚注册）。
+
+对应实现为 T-016（`App.vue`），详见 `research.md §8`、`design.md §8`。
+**本文 §四「架构层面的一处本质差异（执行位置在后端）」的结论依然成立**：跨进程上报环节仍是链路关键，
+只是该环节的源头需从 `server.registerTool` 副本换成真正可执行的 `document.modelContext`。
+
+---
+
+## 七、2026-11-23 第三轮复核：官方客户端的角色与本地桥接的边界
+
+T-016 实测后，页面工具已经出现在 agent 的 `tools/list`（97 个）并被直接调用，
+说明 OpenTiny 官方那套「前端注册 → 后端同步 → agent 选择」的契约在本项目里已经生效，
+此前 §四说的"执行位置在后端"应更精确地表述为：**工具元数据跨进程同步在后端，真正的 executeTool 在前端页面**。
+
+本轮暴露的是另一个接口错配：官方/本项目协议把 agent 的调用意图作为 `tool_call` 事件写进
+`SSEConnectionManager`，而我们的前端把 `tool_call` 监听器挂在了闲置的 `/sse` 上；
+真正在用的 `/events` 订阅又只转译 UI 展示用的 `tool-call-start/end`，不处理执行指令。
+这不是官方 SDK 的能力缺失，而是我们本地两条 SSE 通道的职责划分没有对齐。
+
+T-017 的处理保持最小侵入：不改官方 SDK 的工具注册与执行语义，只在既有 `/events` 消费点
+加一个 `tool_call` 分发桥（callId 去重），把指令送进原有的 `tool-executor.ts` → `document.modelContext.executeTool`
+→ `/tool-result` 闭环。若后续接入 OpenTiny 官方远程客户端，该桥仍可复用——只要指令仍走 `/events`。
+
+---
+
+## 八、第四轮复核：polyfill 事件语义不能靠猜
+
+T-017 实测通过后，剩下的问题再次来自本地对上游语义的假设：我们按"工具变更会发 `toolschanged`"
+来接监听，但 `@mcp-b/webmcp-polyfill` 实际是主 context 发 `toolchange`、`toolschanged`
+只发给 testingShim。结论：
+
+- 接入第三方 polyfill 时，事件名与**派发对象**必须逐个读源码核对，不能凭名字推断；
+- 官方 `toolchange` 语义与本地 `toolschanged` 假设并存时，最稳妥是两处都监听 + 300ms 防抖，
+  再加路由切换兜底重报（T-018）；
+- 页面工具"注册了"不等于"agent 能用"：元数据（title/description/inputSchema）缺失时，
+  agent 无法构造正确参数；只返回状态文本时，即便调用成功也拿不到数据。这两点属于工具契约，
+  与官方 SDK 无关，需由业务页面保证。

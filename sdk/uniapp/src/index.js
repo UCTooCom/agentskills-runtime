@@ -1,5 +1,5 @@
-﻿// AgentSkills Runtime UniApp SDK
-// 轻量级 SDK，用于在 UniApp 应用中与 AgentSkills Runtime 通信
+﻿// AgentSkills-runtime UniApp SDK
+// 轻量级 SDK，用于在 UniApp 应用中与 AgentSkills-runtime 通信
 
 import SkillsClient from './client.js';
 import WebSocketManager from './websocket.js';
@@ -10,7 +10,7 @@ const DEFAULT_BASE_URL = 'http://127.0.0.1:8080/api/v1/uctoo';
 const DEFAULT_WS_URL = 'ws://127.0.0.1:8080/ws/chat';
 
 /**
- * 创建 AgentSkills Runtime 客户端
+ * 创建 AgentSkills-runtime 客户端
  * @param {Object} config - 配置选项
  * @param {string} config.baseUrl - Runtime API 基础 URL
  * @param {string} config.wsUrl - WebSocket 连接 URL
@@ -45,7 +45,7 @@ export function createWebSocketManager(config = {}) {
 export { handleApiError };
 
 /**
- * AgentSkills Runtime UniApp SDK
+ * AgentSkills-runtime UniApp SDK
  */
 export default {
   createClient,

@@ -5,7 +5,7 @@
 [![License](https://poser.pugx.org/opencangjie/skills/license)](https://packagist.org/packages/opencangjie/skills)
 [![PHP Version Require](https://poser.pugx.org/opencangjie/skills/require/php)](https://packagist.org/packages/opencangjie/skills)
 
-PHP SDK for AgentSkills Runtime - Install, manage, and execute AI agent skills with built-in runtime support.
+PHP SDK for AgentSkills-runtime - Install, manage, and execute AI agent skills with built-in runtime support.
 
 ## Features
 

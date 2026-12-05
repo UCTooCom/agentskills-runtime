@@ -11,6 +11,8 @@ import magic.app.middlewares.auth.{DeserializeUserMiddleware, RequirePermissionM
 import magic.app.middlewares.permission.RowLevelPermissionMiddleware
 import magic.app.middlewares.CORSMiddleware
 import magic.app.services.uctoo.{PermissionsService, UserHasRolesService, RoleHasPermissionService, UctooSessionService, UctooPermissionProvider, ConfigService}
+import magic.app.services.uctoo.{EffectivePermissionResolver, AgentToolPermissionGate}
+import magic.app.services.uctoo.{AgentsService, AgentInstanceService}
 import magic.app.utils.auth.{JWTUtil, CookieUtil}
 import magic.app.routes.skill.SkillRoutes
 import magic.app.routes.tool.ToolRoutes
@@ -70,11 +72,12 @@ import magic.core.agent.{AgentLoadManager, AgentLoader} // 导入 Agent 加载�
 import magic.app.services.sync.SyncManager // 导入同步管理器
 import magic.app.services.sync.model.TriggerSource // 导入同步触发源
 import magic.app.services.uctoo.ConfigSyncHandler // 导入配置同步处理器
+import magic.app.services.uctoo.EnvFileService // 配置同步的 .env 路径来源
 import magic.app.routes.uctoo.sync.SyncRoute // 导入同步路由
 import magic.app.services.billing.{BillingEventHandler, QuotaCheckHandler} // 导入计费事件处理器
 import magic.app.services.bridge.{WebSocketEventBridge, AgentRuntimeBridge, LrtEventBridge} // 导入桥接层
 import magic.app.services.bridge.AgentPersistenceEventHandler // 导入持久化事件处理器
-import magic.plugin.{PluginHostManager, PluginRegistry, PluginLoader, PluginEventBus, PluginRouteScanner, SkillBridge, PluginAgentTools, PluginInspectTool, PluginActivateTool, PluginDeactivateTool, PluginRefreshTool, PluginSyncBridge, LlmChannelAgentTools, LlmChannelListTool, LlmChannelTestTool, LlmChannelProbeTool, LlmChannelSwitchTool} // 导入插件系统
+import magic.plugin.{PluginHostManager, PluginRegistry, PluginLoader, PluginEventBus, PluginRouteScanner, SkillBridge, PluginAgentTools, PluginInspectTool, PluginActivateTool, PluginDeactivateTool, PluginRefreshTool, PluginSyncBridge, LlmChannelAgentTools, LlmChannelListTool, LlmChannelTestTool, LlmChannelProbeTool, LlmChannelSwitchTool, LightweightDepHelper} // 导入插件系统（含轻量化方案宿主侧助手）
 import std.core.Duration
 
 /**
@@ -116,7 +119,28 @@ public class Application {
     private var _agentLoadManager: AgentLoadManager
     private var _pluginManager: Option<PluginHostManager> = None // 插件系统总控（阶段一双轨接入）
     private let _requestTimeout: Duration  // 请求超时时间
-    
+    /**
+     * P3-T25：能力交集解析器。由组合根创建并**共享**给中间件与工具闸门
+     * ——两者必须共用同一实例，否则 60s 缓存无法在两侧命中。
+     */
+    private let _effectivePermissionResolver: EffectivePermissionResolver
+
+    /**
+     * P3-T25：创建能力交集解析器（HTTP / HTTPS 两个 init 重载共用）。
+     *
+     * 每个 Application 实例内**必须只有一份** resolver：中间件（路由级）
+     * 与工具闸门（工具级）共用同一实例，60s 缓存才能在两侧命中，
+     * 否则会出现「中间件已失效、工具侧仍用旧缓存」的不一致。
+     */
+    private static func createEffectivePermissionResolver(): EffectivePermissionResolver {
+        EffectivePermissionResolver(
+            UserHasRolesService(),
+            RoleHasPermissionService(),
+            AgentsService(),
+            AgentInstanceService()
+        )
+    }
+
     // 默认超时时间：120秒（2分钟）
     private static var DEFAULT_REQUEST_TIMEOUT: Duration = Duration.second * 120
     
@@ -127,6 +151,10 @@ public class Application {
     public init(port: Int32, host: String, requestTimeout: Duration) {
         logger = LoggerFactory.getInstance().getLogger("uctoo.app")
         this._requestTimeout = requestTimeout
+
+        // P3-T25：能力交集解析器在此创建，供中间件（路由级）与工具闸门（工具级）
+        // 共用同一实例 —— 两处共用才能命中同一份 60s 缓存。
+        this._effectivePermissionResolver = Application.createEffectivePermissionResolver()
 
         // §11.3 磁盘水位告警出口注入：magic.log 不反向依赖桥接层（避免包环），
         // 由组合根把 LrtEventBridge.pushMonitorAlert 挂上去。系统级告警无会话，
@@ -236,29 +264,13 @@ public class Application {
             LogUtils.error("ChannelRegistry bootstrap failed (lazy resolution will fall back to legacy providers): ${e.message}")
         }
 
-        // T011：备用 2s 定时轮询（多实例 / 外部直接改库 → 事件总线覆盖不到时兜底刷新，满足 V1）
-        spawn {
-            while (true) {
-                sleep(Duration.second * 2)
-                try {
-                    ChannelRegistry.shared().refresh()
-                } catch (_: Exception) {}
-            }
-        }
+        // T011 / T042-H：兜底定时轮询（事件总线覆盖不到的写路径 → 兜底刷新，满足 V1）。
+        // 实现收敛到顶层 startChannelRegistryPoller()，两个 init 重载共用一份。
+        startChannelRegistryPoller()
 
-        // T026：周期健康探活（默认 60s，比注册表轮询慢一个量级，避免对大模型 API 打太密）。
-        // 连续失败 -> degraded（从 catalog 摘除），恢复 -> enabled；仅写 health 快照与状态，
-        // 不 bump revision（不打断进行中会话）。DB 不可用 / 注册表未就绪时静默跳过。
-        spawn {
-            while (true) {
-                sleep(Duration.second * 60)
-                try {
-                    if (ChannelRegistry.shared().isLoaded()) {
-                        ChannelProbe.shared().probeHealthAll()
-                    }
-                } catch (_: Exception) {}
-            }
-        }
+        // T026 / T042：周期健康探活调度（周期见 AppConfig.channelProbeInterval，
+        // 默认 1 小时）。实现收敛到顶层 startChannelProbeScheduler()，两个 init 重载共用一份。
+        startChannelProbeScheduler()
 
         // 初始化并加载 Agent
         let agentsDirs = [
@@ -269,7 +281,7 @@ public class Application {
         _agentLoadManager = AgentLoadManager("${currentDir}")
         _agentLoadManager.loadFromDirs(agentsDirs)
         LogUtils.info("Agent definitions loaded from agents.md")
-        
+
         // 打印加载的主 Agent 信息
         match (_agentLoadManager.getMainAgent()) {
             case Some(mainAgent) =>
@@ -285,33 +297,21 @@ public class Application {
         // 初始化同步管理器
         let agentBasePath = getVariable("SYNC_AGENT_BASE_PATH").getOrDefault({ => "./" })
         let skillBasePath = getVariable("SYNC_SKILL_BASE_PATH").getOrDefault({ => "./skills" })
-        println("[STARTUP-DIAG] >>> entering SyncManager.initialize")
-        SyncManager.initialize(agentBasePath, skillBasePath)
-        println("[STARTUP-DIAG] <<< SyncManager.initialize returned")
+        let syncManager = SyncManager.initialize(agentBasePath, skillBasePath)
+        // 组合根注入 config handler：避免 sync 顶层包反向 import uctoo 形成包循环依赖。
+        syncManager.registerHandler("config", ConfigSyncHandler(envFilePath: EnvFileService().getEnvFilePath()))
         LogUtils.info("SyncManager initialized with agentBasePath: ${agentBasePath}, skillBasePath: ${skillBasePath}")
-        
-        // 启动时同步 .env 配置到 config 表（异步执行，避免 80 次串行 DB 读写阻塞启动关键路径；
-        // 配置同步失败不再等价于 runtime 起不来，与下方 syncAll 的 spawn 写法一致）
+
+        // 启动同步：**单 spawn 块内串行完成两件事**（T-025：config 已注册进 SyncManager）
+        //
+        // ① syncAll(Startup)                    —— 唯一编排路径，覆盖 agent / agent_skill / config
+        // ② ConfigSyncHandler.reconcileStartup() —— N1 启动全量对账
+        //                                          **必须在 ① 的逐键投影全部完成后执行**
+        //
+        // ⚠️ 两步必须同块串行：拆成多个 spawn 会让对账与投影并行，
+        //    被复位的 pending_restart 会被随后完成的投影再次置 true ⇒ N1 竞态复发。
         spawn {
-            try {
-                let configSyncHandler = ConfigSyncHandler()
-                println("[STARTUP-DIAG] >>> entering ConfigSyncHandler.startupSync (async)")
-                let configSyncResult = configSyncHandler.startupSync()
-                println("[STARTUP-DIAG] <<< ConfigSyncHandler.startupSync returned")
-                LogUtils.info("Config startup sync completed - total:${configSyncResult.totalCount}, success:${configSyncResult.successCount}, failed:${configSyncResult.failedCount}")
-                for (detail in configSyncResult.details) {
-                    if (!detail.success) {
-                        LogUtils.error("Config sync failed for ${detail.envKey}: ${detail.errorMessage ?? "unknown"}")
-                    }
-                }
-            } catch (e: Exception) {
-                LogUtils.error("Config startup sync failed: ${e.message}")
-            }
-        }
-        
-        // 异步执行启动全量同步（不阻塞启动）
-        spawn {
-            println("[STARTUP-DIAG] >>> spawn syncAll entered")
+            // ① 唯一编排路径
             try {
                 let result = SyncManager.instance?.syncAll(TriggerSource.Startup)
                 match (result) {
@@ -323,10 +323,14 @@ public class Application {
             } catch (e: Exception) {
                 LogUtils.error("Initial sync failed: ${e.message}")
             }
+
+            // ② N1 启动全量对账：必须在上面的逐键投影全部完成后串行执行
+            if (!ConfigSyncHandler.reconcileStartup()) {
+                LogUtils.warn("Config startup reconcile did not complete")
+            }
         }
-        
+
         LogUtils.info("Application init complete")
-        println("[STARTUP-DIAG] <<< Application constructor complete, control returns to caller (next: app.start())")
     }
     
     /// HTTPS构造函数
@@ -337,6 +341,11 @@ public class Application {
     public init(port: Int32, host: String, certPath: String, keyPath: String, requestTimeout: Duration) {
         logger = LoggerFactory.getInstance().getLogger("uctoo.app")
         this._requestTimeout = requestTimeout
+
+        // P3-T25：HTTPS 分支同样必须初始化能力交集解析器
+        // —— `private let` 字段在所有 init 路径上都要完成初始化，
+        // 且该分支的 setupMiddlewares() 也要用同一实例（缓存一致性）。
+        this._effectivePermissionResolver = Application.createEffectivePermissionResolver()
 
         let dbConfig = DatabaseConfig.fromEnv()
         let databaseUrl = dbConfig.url
@@ -428,29 +437,13 @@ public class Application {
             LogUtils.error("ChannelRegistry bootstrap failed (lazy resolution will fall back to legacy providers): ${e.message}")
         }
 
-        // T011：备用 2s 定时轮询（多实例 / 外部直接改库 → 事件总线覆盖不到时兜底刷新，满足 V1）
-        spawn {
-            while (true) {
-                sleep(Duration.second * 2)
-                try {
-                    ChannelRegistry.shared().refresh()
-                } catch (_: Exception) {}
-            }
-        }
+        // T011 / T042-H：兜底定时轮询（事件总线覆盖不到的写路径 → 兜底刷新，满足 V1）。
+        // 实现收敛到顶层 startChannelRegistryPoller()，两个 init 重载共用一份。
+        startChannelRegistryPoller()
 
-        // T026：周期健康探活（默认 60s，比注册表轮询慢一个量级，避免对大模型 API 打太密）。
-        // 连续失败 -> degraded（从 catalog 摘除），恢复 -> enabled；仅写 health 快照与状态，
-        // 不 bump revision（不打断进行中会话）。DB 不可用 / 注册表未就绪时静默跳过。
-        spawn {
-            while (true) {
-                sleep(Duration.second * 60)
-                try {
-                    if (ChannelRegistry.shared().isLoaded()) {
-                        ChannelProbe.shared().probeHealthAll()
-                    }
-                } catch (_: Exception) {}
-            }
-        }
+        // T026 / T042：周期健康探活调度（周期见 AppConfig.channelProbeInterval，
+        // 默认 1 小时）。实现收敛到顶层 startChannelProbeScheduler()，两个 init 重载共用一份。
+        startChannelProbeScheduler()
 
         // 初始化并加载 Agent
         let agentsDirs = [
@@ -479,33 +472,21 @@ public class Application {
         // 初始化同步管理器
         let agentBasePath = getVariable("SYNC_AGENT_BASE_PATH").getOrDefault({ => "./" })
         let skillBasePath = getVariable("SYNC_SKILL_BASE_PATH").getOrDefault({ => "./skills" })
-        println("[STARTUP-DIAG] >>> entering SyncManager.initialize")
-        SyncManager.initialize(agentBasePath, skillBasePath)
-        println("[STARTUP-DIAG] <<< SyncManager.initialize returned")
+        let syncManager = SyncManager.initialize(agentBasePath, skillBasePath)
+        // 组合根注入 config handler：避免 sync 顶层包反向 import uctoo 形成包循环依赖。
+        syncManager.registerHandler("config", ConfigSyncHandler(envFilePath: EnvFileService().getEnvFilePath()))
         LogUtils.info("SyncManager initialized with agentBasePath: ${agentBasePath}, skillBasePath: ${skillBasePath}")
-        
-        // 启动时同步 .env 配置到 config 表（异步执行，避免 80 次串行 DB 读写阻塞启动关键路径；
-        // 配置同步失败不再等价于 runtime 起不来，与下方 syncAll 的 spawn 写法一致）
+
+        // 启动同步：**单 spawn 块内串行完成两件事**（T-025：config 已注册进 SyncManager）
+        //
+        // ① syncAll(Startup)                    —— 唯一编排路径，覆盖 agent / agent_skill / config
+        // ② ConfigSyncHandler.reconcileStartup() —— N1 启动全量对账
+        //                                          **必须在 ① 的逐键投影全部完成后执行**
+        //
+        // ⚠️ 两步必须同块串行：拆成多个 spawn 会让对账与投影并行，
+        //    被复位的 pending_restart 会被随后完成的投影再次置 true ⇒ N1 竞态复发。
         spawn {
-            try {
-                let configSyncHandler = ConfigSyncHandler()
-                println("[STARTUP-DIAG] >>> entering ConfigSyncHandler.startupSync (async)")
-                let configSyncResult = configSyncHandler.startupSync()
-                println("[STARTUP-DIAG] <<< ConfigSyncHandler.startupSync returned")
-                LogUtils.info("Config startup sync completed - total:${configSyncResult.totalCount}, success:${configSyncResult.successCount}, failed:${configSyncResult.failedCount}")
-                for (detail in configSyncResult.details) {
-                    if (!detail.success) {
-                        LogUtils.error("Config sync failed for ${detail.envKey}: ${detail.errorMessage ?? "unknown"}")
-                    }
-                }
-            } catch (e: Exception) {
-                LogUtils.error("Config startup sync failed: ${e.message}")
-            }
-        }
-        
-        // 异步执行启动全量同步（不阻塞启动）
-        spawn {
-            println("[STARTUP-DIAG] >>> spawn syncAll entered")
+            // ① 唯一编排路径
             try {
                 let result = SyncManager.instance?.syncAll(TriggerSource.Startup)
                 match (result) {
@@ -517,10 +498,14 @@ public class Application {
             } catch (e: Exception) {
                 LogUtils.error("Initial sync failed: ${e.message}")
             }
+
+            // ② N1 启动全量对账：必须在上面的逐键投影全部完成后串行执行
+            if (!ConfigSyncHandler.reconcileStartup()) {
+                LogUtils.warn("Config startup reconcile did not complete")
+            }
         }
-        
+
         LogUtils.info("Application init complete")
-        println("[STARTUP-DIAG] <<< Application constructor complete, control returns to caller (next: app.start())")
     }
 
     private func setupMiddlewares(): Unit {
@@ -546,7 +531,11 @@ public class Application {
         let requirePermissionMiddleware = RequirePermissionMiddleware(
             permissionsService,
             userHasRolesService,
-            roleHasPermissionService
+            roleHasPermissionService,
+            // P3-T27：仅 agent_instance 主体启用能力交集判定；
+            // 人类 / agent_service 路径完全绕过，行为与接入前一致。
+            // 带 ! 的可选参数必须用命名实参传入（不带 !）
+            effectivePermissionResolver: Some(this._effectivePermissionResolver)
         )
         server.use(requirePermissionMiddleware)
 
@@ -612,7 +601,11 @@ public class Application {
         let toolDispatcher = ToolDispatcher(
             toolManager,
             permissionProvider,
-            toolAuditService
+            toolAuditService,
+            // P3-T28：工具级能力交集闸门（仅 agent_instance 主体生效）。
+            // 经 AgentCapabilityProvider 接口注入，避免 magic.tool 反向依赖
+            // magic.app.services.uctoo 造成包循环依赖。
+            agentCapabilityProvider: Some(AgentToolPermissionGate(this._effectivePermissionResolver))
         )
         let toolRoutes = ToolRoutes(router, toolDispatcher)
         toolRoutes.register()
@@ -744,7 +737,6 @@ public class Application {
             }
         })
         
-        println("[STARTUP-DIAG] >>> entering SchedulerEngine.initialize (DB: crontab)")
         // 初始化调度引擎
         try {
             let sqlExecutor = ORM.executor()
@@ -810,7 +802,6 @@ public class Application {
         } catch (e: Exception) {
             LogUtils.error("Failed to initialize SchedulerEngine: ${e.message}")
         }
-        println("[STARTUP-DIAG] <<< SchedulerEngine.initialize returned")
 
         // 注册全局事件处理器（数据流闭环关键步骤）
         try {
@@ -845,17 +836,14 @@ public class Application {
         }
         
         // 预加载数据库中的 Agent 到运行时
-        println("[STARTUP-DIAG] >>> entering AgentRuntimeBridge.loadAllFromDatabase (DB: agents)")
         try {
             let agents = AgentRuntimeBridge.instance.loadAllFromDatabase()
             LogUtils.info("Loaded ${agents.size.toString()} agents from database into runtime")
         } catch (e: Exception) {
             LogUtils.error("Failed to load agents from database: ${e.message}")
         }
-        println("[STARTUP-DIAG] <<< AgentRuntimeBridge.loadAllFromDatabase returned")
 
         // 插件系统启动（双轨接入：在全部存量路由之后，只追加不修改）
-        println("[STARTUP-DIAG] >>> entering pluginManager.loadAll (scan skills/ + src/examples)")
         // 去中心化自动发现：扫描 skills/ 目录子目录的 plugin.yaml，单插件失败不阻断启动
         try {
             let pluginRegistry = PluginRegistry()
@@ -874,6 +862,20 @@ public class Application {
             // 观测面非控制面：回写失败仅记日志，不阻断插件生命周期
             let pluginSyncBridge = PluginSyncBridge()
             pluginSyncBridge.bind(pluginEventBus)
+
+            // ★ 轻量化方案：L2 动态库轨 DLL 搜索目录一次性设置（design.md §3.3.3 / REQ-LW-002）
+            // 在宿主启动早期（首次 PackageInfo.load 之前）调用 SetDllDirectory。
+            // Windows 调 kernel32 SetDllDirectoryW，Linux/macOS 设 LD_LIBRARY_PATH/DYLD_LIBRARY_PATH。
+            // cordis launchStdio 内部 PATH 注入是子进程级的（L3 轨），这里是宿主进程级（L2 轨），互补。
+            try {
+                let lwHelper = LightweightDepHelper()
+                let hostBin = lwHelper.getHostBinPathOrPanic()
+                let ok = lwHelper.setDllSearchDir(hostBin)
+                LogUtils.info("[main] L2 DLL 搜索目录初始化: hostBin=${hostBin}, ok=${ok}")
+            } catch (e: Exception) {
+                LogUtils.warn("[main] L2 DLL 搜索目录初始化跳过（不阻断宿主启动）: ${e.message}")
+            }
+
             let currentDir = getWorkingDirectory().toString()
             let skillDirs = [
                 _skillInstallPath,
@@ -916,7 +918,6 @@ public class Application {
 
             LogUtils.info("Plugin system loaded: ${loadResult.summary()}")
             traceStartup("TRACE[main.configureRoutes] >>> LogUtils.info(Plugin system loaded) done")
-            println("[STARTUP-DIAG] <<< pluginManager.loadAll returned")
             eprintln("[DIAG] main: pluginManager.loadAll RETURNED; next = PluginRouteScanner + server.start")
 
             // T025：运行时增量发现。启动后新增 skills/<name>/ 目录（或改 plugin.yaml 加条目）
@@ -985,12 +986,10 @@ public class Application {
         server.setRouter(router)
         traceStartup("TRACE[main.configureRoutes] <<< server.setRouter returned")
         logger.info("All routes configured successfully")
-        println("[STARTUP-DIAG] <<< configureRoutes finished; Application constructor will return next")
     }
 
     public func start(): Unit {
         traceStartup("TRACE[main.start] >>> entering Application.start()")
-        println("[STARTUP-DIAG] >>> entering Application.start()")
         logger.info("Starting uctoo-backend-v4 on ${server.getHost()}:${server.getPort()}")
         eprintln("[DIAG] main: about to server.start() (this BLOCKS in accept loop if actually serving)")
         server.start()
@@ -1064,6 +1063,81 @@ func injectChannelAgentTools(): Unit {
         }
     } catch (e: Exception) {
         LogUtils.error("injectChannelAgentTools 失败（通道工具将不可用）：${e.message}")
+    }
+}
+
+/**
+ * 启动大模型通道的周期健康探活调度（dynamic-model-channel T042-A / T042-E-②）。
+ *
+ * 【为什么是顶层函数而不是实例方法】两个 init 重载都在**成员变量尚未全部初始化**
+ * 的阶段就要启动这个调度器（`_agentLoadManager` / `server` 等在那之后才赋值）。
+ * 仓颉禁止在成员变量初始化完成前访问实例方法，会报
+ * `'xxx' is not allowed to be accessed before all member variables are initialized`。
+ * 本函数只用 `AppConfig` / `ChannelRegistry` / `ChannelProbe` 三个静态来源，
+ * 不触碰任何实例成员 ⇒ 放成顶层函数最自然。
+ * 同文件的 `injectChannelAgentTools()` 已是同样形态（顶层函数 + init 内调用）。
+ *
+ * 【为什么抽成一份】此前这段 spawn 循环在两个 init 重载里各抄了一份
+ * （`init(port, host, requestTimeout)` 与 `init(port, host, certPath, keyPath, requestTimeout)`），
+ * 改周期要改两处 —— 漏一处就会让探活频率翻倍。现在只有这一份。
+ *
+ * 【周期为什么从 60s 降到 1 小时】见 `AppConfig.channelProbeInterval` 的注释：
+ * 60 秒一轮 ⇒ 日均 30,240 次 `UPDATE llm_channel` + 2,880 次真实大模型请求
+ * + 2,880 行健康历史 + 27,360 行日志噪音。健康状态的**主来源已改为事件驱动**
+ * （设 key / 启动 / 聊天失败 / 后台任务失败），周期探活只作低频兜底，
+ * 防止「通道已挂但暂时没人用」时状态一直停在绿灯，直到用户下次用它才炸。
+ */
+func startChannelProbeScheduler(): Unit {
+    // P2/T-031（R5）：周期不可固化在闭包。热刷新改了 AppConfig.channelProbeInterval
+    // 后，运行中的循环必须每轮重读新值，否则首键热刷新只更新配置、不重启不生效。
+    // 读的是静态变量（非可变局部），不触发"闭包捕获 mutable var"限制。
+    spawn {
+        while (true) {
+            // 每轮 sleep 前重读，热刷新下一轮即生效。
+            let intervalSeconds = AppConfig.channelProbeInterval
+            sleep(Duration.second * intervalSeconds)
+            try {
+                if (ChannelRegistry.shared().isLoaded()) {
+                    ChannelProbe.shared().probeHealthAll()
+                }
+            } catch (_: Exception) {}
+        }
+    }
+    // 注：启动时的全量健康校正由 ChannelRegistry 的配置指纹机制承担
+    // （首次 load 视全部通道为「变化」⇒ 逐个通道探一次，含配置缺失通道的失败快照），
+    // 此处不再重复，否则启动会探两轮。
+}
+
+/**
+ * 通道注册表兜底轮询（T042-H / P0-3 + P0-4）。
+ *
+ * 【为什么从 2 秒拉长到 5 分钟】原实现每 2 秒一次全表 `select *`（21 通道 ≈ 9 KB），
+ * 并整份重建快照 + 打一行 INFO ⇒ 日均 43,200 次全表 SELECT ≈ 389 MB、43,200 行日志噪音
+ * （实测占 runtime 日志 31.3% 字节 / 34.5% 行数）。
+ * 变更生效的**主来源是事件总线**（管理端写路径 publish ChannelChanged），
+ * 本轮询只兜底「绕过事件总线的写路径」（crudgen 通用 CRUD / 手工 SQL）。
+ *
+ * 【两级探测（P1）】`refreshIfChanged()` 先只读 `code + updated_at` 窄行；
+ * 行集合与所有变更戳都没变 ⇒ 直接返回（零全表读取、零重建、零日志）；
+ * 有变化才读 12 列快照行，逐字段比较内容，内容也没变就只更新变更戳。
+ *
+ * 【周期不可固化在闭包】与探活调度同理：每轮重读 `AppConfig.channelRegistryRefreshInterval`，
+ * 这样 config 表热刷新改了周期后，下一轮即生效（读的是静态变量，不触发闭包捕获限制）。
+ */
+func startChannelRegistryPoller(): Unit {
+    spawn {
+        while (true) {
+            // 每轮 sleep 前重读，热刷新下一轮即生效。
+            var intervalSeconds = AppConfig.channelRegistryRefreshInterval
+            // 兜底：周期小于 1 秒会变成忙循环，按 1 秒处理。
+            if (intervalSeconds < 1) {
+                intervalSeconds = 1
+            }
+            sleep(Duration.second * intervalSeconds)
+            try {
+                ChannelRegistry.shared().refreshIfChanged()
+            } catch (_: Exception) {}
+        }
     }
 }
 

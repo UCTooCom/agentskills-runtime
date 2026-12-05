@@ -186,7 +186,7 @@ class RuntimeManager:
                     shutil.copy(env_example_file, env_file)
                     print("Created .env file from .env.example")
                 elif not env_file.exists():
-                    default_env_content = """# AgentSkills Runtime Configuration
+                    default_env_content = """# AgentSkills-runtime Configuration
 # This file was auto-generated. Edit as needed.
 
 # Skill Installation Path
@@ -195,7 +195,7 @@ SKILL_INSTALL_PATH=./skills
                     env_file.write_text(default_env_content, encoding="utf-8")
                     print("Created default .env file")
 
-                print(f"AgentSkills Runtime v{version} downloaded successfully from {mirror.name}!")
+                print(f"AgentSkills-runtime v{version} downloaded successfully from {mirror.name}!")
                 return True
 
             except Exception as e:

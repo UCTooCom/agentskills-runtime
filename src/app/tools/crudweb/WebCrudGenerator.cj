@@ -388,7 +388,7 @@ public class WebCrudGenerator {
                 let inputType = getInputType(field.dataType)
                 
                 formRowsSb.append("          <TinyCol :span=\"12\">\n")
-                formRowsSb.append("            <TinyFormItem :label=\"`'${escapeVueAttr(field.columnComment)}'`\" prop=\"${field.columnName}\">\n")
+                formRowsSb.append("            <TinyFormItem :label=\"`${escapeVueAttr(field.columnComment)}`\" prop=\"${field.columnName}\">\n")
                 
                 if (inputType == "textarea") {
                     formRowsSb.append("              <TinyInput\n")
@@ -537,7 +537,11 @@ public class WebCrudGenerator {
             
             gridColumnsSb.append("    <TinyGridColumn\n")
             gridColumnsSb.append("      field=\"${field.columnName}\"\n")
-            gridColumnsSb.append("      :title=\"`'${escapeVueAttr(label)}'`\"\n")
+            gridColumnsSb.append("      :title=\"`${escapeVueAttr(label)}`\"\n")
+            // class-name：统一给数据列打上 `<表名>-cell` 标记，配合模板 style 块做换行/对齐微调
+            gridColumnsSb.append("      class-name=\"${kebabName}-cell\"\n")
+            // show-overflow="false"：显式声明该列不截断，避免挂上 col__ellipsis 类后长文本被压成一行省略号
+            gridColumnsSb.append("      show-overflow=\"false\"\n")
             if (field.columnName != "id" && field.columnName != "created_at" && field.columnName != "updated_at" && field.columnName != "deleted_at") {
                 gridColumnsSb.append("      :editor=\"{ component: 'input' }\"\n")
             }
@@ -675,7 +679,7 @@ public class WebCrudGenerator {
                 let inputType = getInputType(field.dataType)
                 
                 editFormRowsSb.append("      <TinyCol class=\"w-1/2 max-sm:w-full\">\n")
-                editFormRowsSb.append("        <TinyFormItem :label=\"`'${escapeVueAttr(field.columnComment)}'`\" prop=\"${field.columnName}\">\n")
+                editFormRowsSb.append("        <TinyFormItem :label=\"`${escapeVueAttr(field.columnComment)}`\" prop=\"${field.columnName}\">\n")
                 
                 if (field.columnName == "id") {
                     editFormRowsSb.append("          <TinyInput v-model=\"formData.${field.columnName}\" disabled />\n")

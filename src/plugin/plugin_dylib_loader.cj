@@ -38,9 +38,43 @@ import plugin_spi.{Plugin, PluginError}
  */
 public class PluginDylibLoader {
     private let registry: PluginRegistry
+    /// 轻量化方案宿主侧助手（SetDllDirectory + 路径推导）
+    private let lwHelper: LightweightDepHelper
+    /// 是否已初始化 DLL 搜索目录（防重复调用）
+    private var dllSearchDirSet: Bool = false
 
     public init(registry: PluginRegistry) {
         this.registry = registry
+        this.lwHelper = LightweightDepHelper()
+    }
+
+    /**
+     * L2 动态库轨 DLL 搜索目录一次性设置（design.md §3.3）
+     *
+     * 必须在宿主启动早期、首次 PackageInfo.load() 之前调用一次。
+     * Windows 下调 SetDllDirectoryW 注册宿主 bin/ 为 DLL 搜索目录；
+     * Linux/macOS 设 LD_LIBRARY_PATH / DYLD_LIBRARY_PATH。
+     *
+     * 幂等：多次调用仅首次生效。
+     */
+    public func initializeDllSearch(): Unit {
+        if (this.dllSearchDirSet) {
+            return
+        }
+        try {
+            let hostBinPath = this.lwHelper.getHostBinPathOrPanic()
+            let ok = this.lwHelper.setDllSearchDir(hostBinPath)
+            if (!ok) {
+                LogUtils.warn("[PluginDylibLoader] DLL 搜索目录设置失败 (hostBin=${hostBinPath})")
+            } else {
+                LogUtils.info("[PluginDylibLoader] DLL 搜索目录已设置: ${hostBinPath}")
+                this.dllSearchDirSet = true
+            }
+        } catch (e: Exception) {
+            LogUtils.warn("[PluginDylibLoader] DLL 搜索目录初始化跳过: ${e.message}")
+            // 失败不终止宿主启动 —— PluginDylibLoader 可以继续尝试加载，
+            // 只是 PackageInfo.load 可能因找不到依赖 DLL 而失败。
+        }
     }
 
     /**

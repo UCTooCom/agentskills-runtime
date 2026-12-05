@@ -111,6 +111,12 @@ public class PluginManifestEntry {
     /// sync/dylib 模式下为空（路由经 PluginRouteScanner + routeClass 反射注册）
     public var httpRoutes: ArrayList<ExternalRoute> = ArrayList<ExternalRoute>()
 
+    /// 独有依赖声明（轻量化方案 REQ-LW-004）
+    /// 宿主 bin/ 中已有的依赖（fountain / plugin_spi / json4cj 等）不应列出；
+    /// 这里声明的是宿主 bin/ 没有、需要安装期从开发环境 libs/ 复制的独有依赖。
+    /// None = 未声明（旧版 plugin.yaml 全是这种，向后兼容）；Some([]) = 显式空列表。
+    public var uniqueDeps: ?ArrayList<String> = None
+
     public init() {}
 
     /**
@@ -191,6 +197,14 @@ public class PluginManifestEntry {
         // host.db 表白名单解析（声明式配置，替代宿主代码硬编码）
         if (let Some(whitelistVal) <- fields.get("tableWhitelist")) {
             parseStringArray(whitelistVal, entry.tableWhitelist)
+        }
+
+        // 独有依赖解析（轻量化方案 REQ-LW-004）
+        // None = 未声明（旧版 plugin.yaml 全部兼容）；Some([]) = 显式空列表
+        if (let Some(uniqueDepsVal) <- fields.get("uniqueDeps")) {
+            let deps = ArrayList<String>()
+            parseStringArray(uniqueDepsVal, deps)
+            entry.uniqueDeps = Some(deps)
         }
 
         // process 模式必填校验：command 必须提供

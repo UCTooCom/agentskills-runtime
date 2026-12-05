@@ -151,8 +151,13 @@ public class LrtEventBridge {
         data.put("totalSteps", JsonInt(totalSteps))
         data.put("durationMs", JsonInt(durationMs))
         data.put("intermediateResult", JsonString(intermediateResult))
-        // 进度百分比由 stepIndex/totalSteps 推导，前端不必自行猜测
-        data.put("progressPercent", JsonFloat(LrtEventBridge.computePercent(stepIndex, totalSteps)))
+        // 进度百分比由 stepIndex/totalSteps 推导，前端不必自行猜测。
+        // 没有步数基线（totalSteps<=0）时给 null 而不是 0.0——
+        // 0% 是「真的 0%」的业务断言，null 才是「信息缺失」，两者前端必须走不同分支。
+        match (LrtEventBridge.computePercent(stepIndex, totalSteps)) {
+            case Some(p) => data.put("progressPercent", JsonFloat(p))
+            case None => data.put("progressPercent", JsonNull())
+        }
         this.dispatch(data, sessionId, agentId)
     }
 
@@ -218,7 +223,14 @@ public class LrtEventBridge {
         data.put("completedSteps", JsonInt(completedSteps))
         data.put("totalSteps", JsonInt(totalSteps))
         data.put("currentStep", JsonString(currentStep))
-        data.put("progressPercent", JsonFloat(LrtEventBridge.computePercent(completedSteps, totalSteps)))
+        // 没有步数基线（totalSteps<=0）时**不要**给出百分比。
+        // 旧实现恒塞 0.0，前端 derivePercent 优先采信后端百分比 → 进度卡被钉死在 0%，
+        // 哪怕 completedSteps/totalSteps 后来有值也刷不出来。置 null 让前端回落到
+        // "无基线/不确定"（derivePercent 返回 undefined，不覆盖已有进度）。
+        match (LrtEventBridge.computePercent(completedSteps, totalSteps)) {
+            case Some(p) => data.put("progressPercent", JsonFloat(p))
+            case None => data.put("progressPercent", JsonNull())
+        }
         match (estimatedRemainingMs) {
             case Some(ms) => data.put("estimatedRemaining", JsonInt(ms))
             case None => data.put("estimatedRemaining", JsonNull())  // 显式 null，非 0
@@ -461,11 +473,23 @@ public class LrtEventBridge {
         }
     }
 
-    /// 进度百分比计算：totalSteps <= 0 时返回 0（避免除零）
-    private static func computePercent(done: Int64, total: Int64): Float64 {
+    /**
+     * 进度百分比计算。
+     *
+     * **无步数基线（total <= 0）时返回 None**，由调用方写 JsonNull()。
+     *
+     * 为什么不给 0.0：0% 是一个**有意义的业务断言**（真的完成了 0%），
+     * 而「没有基线」是**信息缺失**。前端 derivePercent 优先采信后端给的百分比，
+     * 一旦这里塞 0.0，进度卡就会被钉死在 0%，哪怕后续事件带了
+     * completedSteps/totalSteps 也刷不出来（这正是 2026-11-28 报的现象）。
+     *
+     * 做成 Option 是为了让「无基线 ⇒ 无百分比」成为**类型层面的约束**，
+     * 而不是靠每个调用点自觉判断——新增事件通道时不会再漏。
+     */
+    private static func computePercent(done: Int64, total: Int64): Option<Float64> {
         if (total <= 0) {
-            return 0.0
+            return None
         }
-        Float64(done) / Float64(total) * 100.0
+        Some(Float64(done) / Float64(total) * 100.0)
     }
 }

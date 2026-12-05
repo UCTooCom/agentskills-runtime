@@ -3,6 +3,13 @@
  */
 package magic.app.services.uctoo
 
+// ========== 自定义引入区域（在此区域添加自定义import，不会被覆盖）==========
+// P2-T21 返工：从服务端委托 token 解析审计四元组（前端普通 token 无委托 claim）
+import magic.app.utils.auth.JWTUtil
+import magic.tool.TokenManager
+import magic.config.Config as AppConfig
+
+// ========== 自动生成代码区域（以下代码会被自动生成覆盖）==========
 //#region AutoCreateCode
 
 import std.collection.*
@@ -14,6 +21,7 @@ import magic.app.core.response.APIResult
 import magic.app.core.query.{RequestParserService, ParsedQuery, CompositeCondition, FieldCondition, QueryOperator, LogicOperator, QueryValue, SortCondition}
 import magic.app.core.{PermissionLevel, PermissionConfig, hasPermission}
 import magic.app.utils.PermissionUtils
+import magic.log.LogUtils
 
 /**
  * OperateLogService - operate_log服务类
@@ -99,6 +107,15 @@ public class OperateLogService {
             }
             if (entity.deletedAt.isSome()) {
                 existingEntity.deletedAt = entity.deletedAt
+            }
+            if (entity.agentInstanceId.isSome()) {
+                existingEntity.agentInstanceId = entity.agentInstanceId
+            }
+            if (entity.delegationId.isSome()) {
+                existingEntity.delegationId = entity.delegationId
+            }
+            if (entity.actorType.isSome()) {
+                existingEntity.actorType = entity.actorType
             }
 
             
@@ -904,6 +921,34 @@ public class OperateLogService {
     // ========== 定制开发方法（在此区域添加自定义方法）==========
 
     /**
+     * P2-T21 返工：从服务端持有的委托 token 解析归因三元组。
+     *
+     * 前端 HTTP 请求带普通 access_token（只有 user/session claim），拿不到委托身份；
+     * 委托 token（含 dlg/ins/def/aty）只在服务端 TokenManager["u:"+userId] 槽里。
+     * 插件/MCP 写操作以此 userId 反查该槽并验签，取出执行者身份。
+     *
+     * 返回 (instanceId, delegationId, actorType)；非委托写操作/老 token 一律返回空串，
+     * 由 recordLog 写 NULL（降级，行为不变）。p.userId == userId 校验防跨用户串号。
+     */
+    private static func resolveDelegationTuple(userId: String): (String, String, String) {
+        if (userId.isEmpty()) {
+            return ("", "", "")
+        }
+        let tokenOpt = TokenManager.getInstance().getToken("u:" + userId)
+        if (let Some(ti) <- tokenOpt) {
+            if (ti.isValid()) {
+                let jwtUtil = JWTUtil(AppConfig.jwtSecret, 172800, 604800)
+                if (let Some(p) <- jwtUtil.verifyToken(ti.accessToken)) {
+                    if (p.userId == userId && !p.instanceId.isEmpty()) {
+                        return (p.instanceId, p.delegationId, p.actorType)
+                    }
+                }
+            }
+        }
+        return ("", "", "")
+    }
+
+    /**
      * 记录操作日志（静态方法，用于工具类调用）
      * 
      * @param module 模块名称 (如: api, tool, cli)
@@ -912,7 +957,10 @@ public class OperateLogService {
      * @param params 参数(JSON格式字符串)
      * @param ip IP地址
      * @param method 请求方法 (如: GET, POST, PUT, DELETE)
-     * @param creator 创建人ID
+     * @param creator 创建人ID（归因四元组：人类 id，保持既有语义）
+     * @param agentInstanceId 执行者实例 id（P2-T21 归因四元组；空串写 NULL）
+     * @param delegationId 委托批次 id（P2-T21；空串写 NULL）
+     * @param actorTypeValue 主体类型 human/agent_instance/agent_service/system（P2-T21；空串写 NULL）
      */
     public static func recordLog(
         module: String,
@@ -921,7 +969,10 @@ public class OperateLogService {
         params: String,
         ip: String,
         method: String,
-        creator: ?String
+        creator: ?String,
+        agentInstanceId!: String = "",
+        delegationId!: String = "",
+        actorTypeValue!: String = ""
     ): Unit {
         try {
             let operateLog = OperateLogPO()
@@ -932,9 +983,13 @@ public class OperateLogService {
             operateLog.ip = ip
             operateLog.method = method
             operateLog.creator = creator
+            // P2-T21 归因四元组：空串转 None 写 NULL（uuid 列不接受空串，同 creator 防线）
+            operateLog.agentInstanceId = if (agentInstanceId.isEmpty()) { None<String> } else { Some(agentInstanceId) }
+            operateLog.delegationId = if (delegationId.isEmpty()) { None<String> } else { Some(delegationId) }
+            operateLog.actorType = if (actorTypeValue.isEmpty()) { None<String> } else { Some(actorTypeValue) }
             operateLog.createdAt = DateTime.now()
             operateLog.updatedAt = DateTime.now()
-            
+
             // 直接走 DAO，不经 create()：create() 在 creator 为 None 时会用传入的
             // creatorId 覆盖（传空串即 Some("")），而 creator 是 uuid 列 —— 空串会让
             // PostgreSQL 报 invalid input syntax for type uuid，异常在 create() 与本方法
@@ -947,7 +1002,7 @@ public class OperateLogService {
     }
     
     /**
-     * 记录API操作日志
+     * 记录API操作日志（P2-T21：新增委托四元组命名参数，默认空串零破坏既有调用）
      */
     public static func recordApiLog(
         operate: String,
@@ -955,9 +1010,17 @@ public class OperateLogService {
         params: String,
         ip: String,
         method: String,
-        creator: ?String
+        creator: ?String,
+        agentInstanceId!: String = "",
+        delegationId!: String = "",
+        actorTypeValue!: String = ""
     ): Unit {
-        recordLog("api", operate, route, params, ip, method, creator)
+        recordLog(
+            "api", operate, route, params, ip, method, creator,
+            agentInstanceId: agentInstanceId,
+            delegationId: delegationId,
+            actorTypeValue: actorTypeValue
+        )
     }
     
     /**
@@ -1040,6 +1103,8 @@ public class OperateLogService {
             actorType: resolveAuditActorType(userId, pluginId),
             traceId: traceId
         )
+        // P2-T21 返工：以人类 userId 反查服务端委托 token，取执行者三元组写审计列。
+        let (instanceId, delegationId, actorType) = resolveDelegationTuple(userId)
         recordLog(
             "plugin",
             if (operation.isEmpty()) { "execute" } else { operation },
@@ -1047,7 +1112,10 @@ public class OperateLogService {
             params,
             "127.0.0.1",
             "plugin",
-            if (userId.isEmpty()) { None<String> } else { Some(userId) }
+            if (userId.isEmpty()) { None<String> } else { Some(userId) },
+            agentInstanceId: instanceId,
+            delegationId: delegationId,
+            actorTypeValue: actorType
         )
     }
 
@@ -1077,6 +1145,8 @@ public class OperateLogService {
             source: source,
             actorType: resolveAuditActorType(userId, pluginId)
         )
+        // P2-T21 返工：MCP 写操作同插件链路，从服务端委托 token 取执行者三元组。
+        let (instanceId, delegationId, actorType) = resolveDelegationTuple(userId)
         recordLog(
             "tool",
             tool,
@@ -1084,7 +1154,10 @@ public class OperateLogService {
             params,
             "127.0.0.1",
             "tool",
-            if (userId.isEmpty()) { None<String> } else { Some(userId) }
+            if (userId.isEmpty()) { None<String> } else { Some(userId) },
+            agentInstanceId: instanceId,
+            delegationId: delegationId,
+            actorTypeValue: actorType
         )
     }
 
@@ -1142,7 +1215,7 @@ public class OperateLogService {
     /// 那个服务定时任务参数日志，本方法服务审计表。
     public static func sanitizeAuditText(text: String): String {
         var result = text
-        for (key in auditSensitiveKeys()) {
+        for (key in SensitiveKeyRule.keywords()) {
             let patterns = ArrayList<String>()
             patterns.add("\"${key}\":\"")
             patterns.add("\"${key}\": \"")
@@ -1159,9 +1232,9 @@ public class OperateLogService {
                             let tail = result[valueStart..]
                             match (tail.indexOf("\"")) {
                                 case Some(relEnd) =>
-                                    result = result[0..valueStart] + "***" + result[valueStart + relEnd..]
+                                    result = result[0..valueStart] + SensitiveKeyRule.MASK + result[valueStart + relEnd..]
                                 case None =>
-                                    result = result[0..valueStart] + "***"
+                                    result = result[0..valueStart] + SensitiveKeyRule.MASK
                             }
                         case None => ()
                     }
@@ -1223,17 +1296,4 @@ public class OperateLogService {
         value.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t")
     }
 
-    private static func auditSensitiveKeys(): ArrayList<String> {
-        let keys = ArrayList<String>()
-        keys.add("password")
-        keys.add("passwd")
-        keys.add("token")
-        keys.add("secret")
-        keys.add("api_key")
-        keys.add("apikey")
-        keys.add("accesskey")
-        keys.add("authorization")
-        keys.add("credential")
-        return keys
-    }
 }

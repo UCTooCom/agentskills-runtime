@@ -505,3 +505,123 @@ deprecated 并排期移除。
 
 **Ubiquitous**：The 本阶段 shall 输出 GenUI 可行性评估与 tiny-robot 版本升级影响分析文档，
 但不实施代码改造。
+
+---
+
+## 10. 2026-11-23 需求状态迭代（实测后）
+
+### 10.1 触发事件
+
+- 串号工程 `chat-transport-unified-v1` 的 P0 闸口已全项关闭（C1/C2/C3/C6/C7 通过），
+  但 WebMCP 操作页面仍失败（T-013 复现）。
+- 用户提出新诉求：**零插件**（只装 PC 客户端，不装浏览器扩展）实现 WebMCP 操作已登录页面。
+
+### 10.2 需求状态更新
+
+| 需求 | 原状态 | 2026-11-23 更新 | 依据 |
+|---|---|---|---|
+| REQ-OP-01 指令下行通道 | 待实现 | ⚠️ 方案 B 后端就绪、上报断链（见下） | design 决策 1；problem-analysis §7.3 |
+| REQ-OP-02 前端执行器 | 待实现 | ✅ `tool-executor.ts` 已实现，等待上报打通 | problem-analysis §7.4 段④ |
+| REQ-OP-03 工具注册与上报 | 待实现 | 🔴 **未满足，B 方案核心断点** | `createMcpServer()` 主应用未调用，`tools/register` 0 次 |
+| REQ-OP-04 PageTool 页面操作 | 待实现 | ⏳ 未变 | — |
+| REQ-OP-08 WebMCP 操作 PC 内嵌页（新） | — | 🆕 新增需求，零插件形态 | research §7.2 |
+
+### 10.3 新增验收口径（REQ-OP-08）
+
+- 用户在 Electron PC 客户端内嵌的 web-admin 中已登录；
+- agent 通过 WebMCP 工具（非 psql、非 CLI 新开浏览器）完成 entity 页面查询；
+- 不要求用户安装任何浏览器扩展；
+- 日志须出现 `tools/register` 上报、`tools/list` 含 `query-entity-list`、tool_call 往返闭环。
+
+详细证据与路径对比见 `problem-analysis.md §7`、`research.md §7`。
+
+---
+
+## 11. 2026-11-23 第二轮复测后的需求状态修正
+
+### 11.1 事实
+
+T-014 已编码且进入 dist（`index-BzEnsdQF.js`，09:15 构建），但 09:23 启动的 runtime
+日志中 `tools/register` 仍 0 次；agent 依旧用 CDP 9222 独立 Chrome，回答"未闭环，未取到数据"。
+
+### 11.2 需求状态再更新
+
+| 需求 | §10.2 状态 | 本轮修正 | 说明 |
+|---|---|---|---|
+| REQ-OP-03 工具注册与上报 | 🔴 未满足 | 🔴 仍未满足，但根因细化 | 不是"少一次 `createMcpServer()` 调用"，而是上报源选错：应取 `document.modelContext.getTools()`，且需登录/工具变更重报 |
+| REQ-OP-01 指令下行通道 | ⚠️ | ⚠️ 不变 | 后端 `tools/register` → `addFrontendTool` 路径已就绪，缺的是前端真正发出 |
+| REQ-OP-08 PC 内嵌页操作 | 🆕 | 保持 | 与 REQ-OP-03 解耦；B 未验证成功前不宜先做 T-015 |
+
+### 11.3 新增验收子项（REQ-OP-03）
+
+- 浏览器控制台出现 `[App] tools/register 开始上报(…): N 个, 来源=mcp-servers.Map(…) + modelContext(…)`，N>0；
+- runtime 日志出现 `Registered frontend tool to registry: <name>` 与 `tools/register completed: N tools registered`；
+- `tools/list` 返回数 >75 且含 `navigate_url` / `query-entity-list` / `page-agent-tool`；
+- agent 在同一已登录页面直接调用页面工具完成查询，不再出现新 tab / 9222 独立实例。
+
+---
+
+## 12. 2026-11-23 第三轮实测后的需求状态（T-017）
+
+### 12.1 已关闭项
+
+| 需求 | 状态 | 证据 |
+|---|---|---|
+| REQ-OP-03 工具注册与上报 | ✅ 已满足 | `logs/agentskills-runtime-20261123-214125.log`：2 次 `tools/register` 各 23 工具、`tools/list returning 97 tools`、`Registered frontend tool` / `Synced ... to Agent ToolManager` |
+| "agent 有页面工具可调" | ✅ 已满足 | agent 直接调用 `page-agent-tool` / `query-entity-list`，不再启动 9222 独立 Chrome（截图 fail4.png 与日志 :6742/:7037） |
+
+T-016 据此判定为**实测通过并关闭**。
+
+### 12.2 新增/修正项
+
+| 需求 | 状态 | 说明 |
+|---|---|---|
+| REQ-OP-01 指令下行通道 | 🔴 未满足（本轮定位） | 后端 `tool_call` 已推到 `/events`，前端两个 `/events` 消费端只处理 `lrt_event`；`/sse` 监听器 0 连接。4 次调用全部 120s 超时、0 次 `/tool-result` |
+| REQ-OP-02 前端执行与结果回传 | ⚠️ 代码就绪但未被触发 | `tool-executor.ts` 与 `App.vue:handleToolResponse` 已在位，缺的是 `tool_call` 消息入口 |
+| REQ-OP-08 PC 内嵌页 | 🆕 保持 | 与 T-017 解耦；B 端到端关闭后再评估 |
+
+### 12.3 新增验收子项（REQ-OP-01/02）
+
+- 浏览器控制台出现 `[tool-call-bridge] 收到后端 tool_call: {callId, toolName}`；
+- 紧接着出现 `[tool-executor] 开始执行前端工具` 与 `[tool-executor] 回传工具结果`；
+- runtime 日志出现 `WebMCP tool-result request received` 与 `Tool result handled: callId=...`，
+  不再出现 `tool_call timed out`；
+- agent 基于返回的 entity 数据给出 link 含 open 的查询结果，全程不新开浏览器 tab；
+- 双用户并发复测：demo 与 test1 各自的 `tool_call` 只被自己的页面执行（callId 不串）。
+
+---
+
+## 13. 第四轮实测后的需求状态（T-018）
+
+### 13.1 已关闭项
+
+| 需求 | 状态 | 证据 |
+|---|---|---|
+| REQ-OP-01 指令下行通道 | ✅ 已满足 | 21 次 `tool-result handled`、0 次新增 `tool_call timed out`；Edge/test1 由 `query-entity-list` 返回真实 entity 行 |
+| REQ-OP-02 前端执行与回传 | ✅ 已满足 | 同上，截图 `webmcp_operation_half_success.png` 右侧 |
+| T-017 | ✅ 实测通过并关闭 | 2026-11-23 23:50 连续成功调用链 |
+
+### 13.2 新增需求
+
+| 编号 | 需求 | 优先级 |
+|---|---|---|
+| REQ-OP-04 | 路由切换后注册的页面工具必须重新上报：监听主 context `toolchange` 与 testingShim `toolschanged` 双通道，并有路由变化兜底重报 | P0 |
+| REQ-OP-05 | `query-crontab-list` 必须提供 inputSchema（含 `name_contains`）并返回真实行数据与总数，不得只返回页码 | P1 |
+| REQ-OP-06 | `navigate_url` 命中 404 时重建动态路由重试；技能文案须给出 v4 分页路径 `/api/v1/uctoo/<table>/<pageSize>/<page>` | P1 |
+
+### 13.3 验收子项
+
+- `tools/register` 中含 `query-crontab-list`；`tools/list` 数量从 97 增加；
+- demo 管理员在 crontab 页问"任务名称包含 test"，agent 能拿到含 `name` / `cron` / `status` 的行数据，
+  不再臆断"前端页未生成、后端路由未注册"；
+- `navigate_url` 返回文本给出实际落点路径，若仍 404 会显式标注；
+- Edge/test1 的 entity 查询回归不退化；两用户并发不串号。
+
+### 13.4 实测收敛（2026-11-24）
+
+用户重编 web（含 T-018 与路由 TDZ 修复）后复测：**无论 Chrome 还是 Edge、无论什么用户角色，
+都能正确通过 WebMCP 操作 web 应用**。REQ-OP-04/05/06 全部满足，T-018 关闭，
+`webmcp-agent-web-operation` 工程的 B 方案（agent 直调已登录页面工具）端到端闭环。
+
+该轮同时确认：web 能加载是前置条件 —— 路由循环依赖导致的 `...constant` TDZ 白屏
+（`router/index → constant → 布局 → store → router`）已由布局改为异步组件解决。

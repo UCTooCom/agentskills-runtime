@@ -28,9 +28,12 @@ public class SkillCLI {
 
     public init() {
         // Load environment variables from .env file
-        let envLoadResult = Config.env.load(Path("./.env"))
-        LogUtils.info("Environment loaded: ${envLoadResult}")
-        
+        // ⚠️ K11：`.env` 加载结果里是键名清单，不再打进日志。
+        // 真正的泄漏点就在这一行 —— 此前 `LogUtils.info("Environment loaded: ${envLoadResult}")`
+        // 会把 `.env` 每一行（含密钥明文）写进日志文件。
+        let _ = Config.env.load(Path("./.env"))
+        LogUtils.info("Environment loaded from .env")
+
         _skillManagementService = SkillManagementService()
         _progressiveSkillLoader = ProgressiveSkillLoader(
             skillBaseDirectories: [], 

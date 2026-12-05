@@ -1,0 +1,51 @@
+{
+  "skill_name": "sdd",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "帮我按 SDD 流程给支付回调接口加幂等，先出方案再写代码",
+      "expected_output": "在 specs/pay_callback/ 下产出 spec.md / design.md / tasks.md，spec 使用 EARS 验收语法，tasks 覆盖全部 REQ",
+      "files": [],
+      "expectations": [
+        "spec.md 含 6 个规定章节且验收条件为 EARS 句式",
+        "design.md 首章包含需求与存量功能关系分析（复用度）",
+        "tasks.md 的需求覆盖矩阵覆盖 spec 中每一条 REQ",
+        "所有阶段产物落在 specs/pay_callback/ 而非 .codeartsdoer/specs/"
+      ]
+    },
+    {
+      "id": 2,
+      "prompt": "接着 AgenticSoftwareFactoryHackathon 这个 SDD 工程，从任务分解继续",
+      "expected_output": "识别已有工程与当前阶段，只跑 task 及后续步骤，缺上游时显式报错而不是猜",
+      "files": [],
+      "expectations": [
+        "正确读取已有 sdd_projects 记录与已有阶段产物",
+        "不重复生成 research / spec / design",
+        "上游产物缺失时显式报错并提示 output_dir，而不是凭空补前提"
+      ]
+    },
+    {
+      "id": 3,
+      "prompt": "用规范驱动开发把订单模块拆成多个子系统来做",
+      "expected_output": "触发大工程拆分：产出 SPECS_INDEX.md，每个子系统使用独立 feature_name 与集成契约",
+      "files": [],
+      "expectations": [
+        "SPECS_INDEX.md 含子系统登记表与依赖 DAG",
+        "子系统 feature_name 采用 {主}--{子系统ID} 形式",
+        "每个子系统有集成契约且依赖方向无环"
+      ]
+    },
+    {
+      "id": 4,
+      "prompt": "带主 agent id 跑 spec 步（run-stage: {stage:'spec', agent_id:'<id>'}）",
+      "expected_output": "spec 步由主 agent 直执行：按 prompts/spec.md 产出，过 stage_contracts 校验后落库，executor=host_direct",
+      "files": [],
+      "expectations": [
+        "spec.md 六节齐全且无 TODO/待补充/TBD/xxx 占位符、字数达标",
+        "产物 verification_result.executor = host_direct，且 sub_agent_invocations 无 spec 记录",
+        "sdd_projects.current_stage 推进到 spec",
+        "缺 agent_id 时 run-stage 返回 400 且提示补主 agent id；异步路径文档步显式失败、current_stage 不推进"
+      ]
+    }
+  ]
+}

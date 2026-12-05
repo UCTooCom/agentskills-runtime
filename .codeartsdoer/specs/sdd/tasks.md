@@ -53,7 +53,7 @@
 | **T-21** | **派单结果契约校验器（ContractVerifier）**【v4 新增，建议 A】 | REQ-SDD-012-A | §2.10.2 | cangjie-coder | 已完成（SubAgentContractVerifier + 派单挂点 + 重派 1 次 + 五份声明契约校正） | `src/tool/sub_agent_contract_verifier.cj` + 规则取 `capabilities.output_contract` + 失败自动重派 1 次 |
 | **T-22** | **派生成本账本（token/duration 入表 + 聚合视图）**【v4 新增，建议 B】 | REQ-SDD-012-B | §2.10.3/§2.8 | 人工(psql) + cangjie-coder | 已完成（recordCost 语义方法 + 视图与成本列随 T-13 脚本落地；token 取不到记 0+token_missing） | `sub_agent_invocations` 成本字段 + `v_sub_agent_stage_cost` 视图 + 取数口径落地 |
 | **T-23** | **联调验证（人工编译 + 宿主加载 + 走通六步）** | 全部 | §2.6/§2.7/§2.9/§2.10 | 人工 + AI | 待人工执行（AI 侧验证清单已备，见 §T-23） | 编译通过 + 六步跑通 + 子 agent 真派生 + 自动探测生效 + 契约校验生效 + 落库验证 |
-| **T-25** | **关闭两张新表的人工写入口（前端+菜单+后端路由）**【ADR-001 v2 新增】 | REQ-SDD-010 | ADR-001 v2 §2.3 | AI + web-coder + cangjie-coder | 已完成（后端写路由注释 + 前端写入口摘除 + 菜单节点无任何角色授权） | 后端路由已注释（`AutoRouteConfig` 两表 RouteEntry + import 注释，括号平衡校验通过）；前端写入口摘除 + permissions 不授非超管 待收尾；三层缺一不算完成 |
+| **T-25** | **关闭两张新表的人工写入口（前端+菜单+后端路由）**【ADR-001 v2 新增】 | REQ-SDD-010 | ADR-001 v2 §2.3 | AI + web-coder + cangjie-coder | 已完成（2026-11-30 复核：发现 2026-09-30 crudgen 重跑把四条写路由重新放开，已再次注释关闭；前端写入口仍关闭） | 后端：两表 Route 的 add/edit/del/empty-recycle-bin 四条路由已注释，并在"自定义引入区域"加了防覆盖警示；前端：`add-*` 组件不挂载、写按钮 `v-permission` 为不存在的 `write-closed-by-t25`，仅"查看"保留；菜单：两节点 `role_id IS NULL` 待人工在库中复核 |
 | **T-24** | **文档与 OPS.md** | 全部 | 全部 | AI | 已完成（skills/sdd/OPS.md 新建 + README 覆盖为 SDD 专属） | `skills/sdd/OPS.md` + README 覆盖 |
 | **T-26** | **crudgen/crudweb 全文件字段补齐（agents.skill_name + agent_contexts.task_id）** | REQ-SDD-010 | §2.8/§2.7.5 | AI(主 agent) + web-coder | 已完成 | 后端 PO/DAO/Service/Controller 八文件 + 前端 store model 二 + vue 六，手工逐枚举点补齐；DAO 为硬编码列清单须逐文件改 insert/update/select |
 
@@ -140,12 +140,13 @@ T-18(cangjie-coder 去子agent化) ───────────────
 - **步骤**：
   1. 复用 long-running-task DATA_CONTRACT schema（`tables[]` + `idempotent_key` + `columns[]` + `write_rule` + `sample_rows`）。
   2. 四张复用表 + `agents`（access: read）+ `sdd_projects` / `sub_agent_invocations`（access: write）。
-  3. `write_rule` 固化：状态不倒退、表/列扩张受 §6.7 限量、artifact.stage 维度、`file_path` 指向 runtime 自有 `specs/`、`agent_approvals.skill_name=sdd`、`agent_contexts` 必带 `task_id`、`sub_agent_invocations` 成功必填 `output_json` 与 `duration_ms`。
+  3. `write_rule` 固化：状态不倒退、表/列扩张遵循 §6.7「复用优先」、artifact.stage 维度、`file_path` 指向 runtime 自有 `specs/`、`agent_approvals.skill_name=sdd`、`agent_contexts` 必带 `task_id`、`sub_agent_invocations` 成功必填 `output_json` 与 `duration_ms`。
 - **产出物**：`skills/sdd/DATA_CONTRACT.yaml`。
 - **验收**：表数量与 `plugin.yaml` 一致；`write_rule` 含"状态不倒退""artifact.stage""上下文按 task_id 隔离"三条。
 
-### T-06 新建五个子 agent 声明文件【v2 新增，关键】
-- **目标**：让 SDD 的五个子 agent 从"文字分工"变成**可被派生的实体**（REQ-SDD-010，design §2.7.1/§2.7.2）。
+### T-06 新建子 agent 声明文件【v2 新增，关键；1.4.0 收敛为 2 份】
+- **目标**：让 SDD 的子 agent 从"文字分工"变成**可被派生的实体**（REQ-SDD-010，design §2.7.1/§2.7.2）。
+- **1.4.0 收敛（5 → 2）**：spec/design/task 改主 agent 直执行，三份声明 `sdd-spec-writer.md` / `sdd-design-writer.md` / `sdd-task-planner.md` **已删除**；`agents/` 仅保留 `sdd-researcher.md` 与 `sdd-tester.md`。回滚需从版本库恢复并按同步机制恢复 `agents` 表记录。
 - **步骤**：
   1. 新建 `skills/sdd/agents/` 目录与五份声明文件：`sdd-researcher.md`、`sdd-spec-writer.md`、`sdd-design-writer.md`、`sdd-task-planner.md`、`sdd-tester.md`。（`code` 步不派生子 agent——编码由主 agent 加载编程技能 + SOP 执行，原 `sdd-code-dispatcher.md` 已删除）
   2. 每份 frontmatter 必含：`name` / `agent_type: sub` / `description` / `version` / `author` / `skill_name: sdd` / `parent_id: MainAgent` / `tools` / `model` / `maxTurns` / `memory` / `background` / `identity_status` / `discoverable: true` / `input_types` / `output_types` / `capabilities` / `permissions`。
@@ -182,7 +183,7 @@ T-18(cangjie-coder 去子agent化) ───────────────
   1. 新建 `src/app/services/bridge/sdd_orchestration_service.cj`（`magic.app.services.bridge`）：
      - `SddStageResult` 结构（stage / agentName / success / output / error / durationMs）；
      - `SddOrchestrationService.runStage(...)` —— 六步→子 agent 映射 → 构造 `SubAgentDispatchRequest` → 调 T-15 的 `SubAgentDispatchServiceImpl.dispatch`（真派生 + `sub_agent_invocations` 落库）→ 成功则推进 `sdd_projects` 阶段；失败**立即返回不降级**；
-     - `subAgentForStage` 映射（research→`sdd-researcher`、spec→`sdd-spec-writer`、design→`sdd-design-writer`、task→`sdd-task-planner`、test→`sdd-tester`；code 步为宿主直执行 `HOST_DIRECT_STAGES=["code"]`，不在此映射内、不派生），名称取自 `skills/sdd/agents/*.md` 的 `name:`（约定即注册）；
+     - `subAgentForStage` 映射（research→`sdd-researcher`、test→`sdd-tester`；code 步为宿主直执行 `HOST_DIRECT_STAGES=["code"]`，不在此映射内、不派生）。**1.4.0 起** spec/design/task 改 `runDocDirectStage` 直执行；映射中保留三项仅作回滚路径（开关关闭且恢复声明文件时才会命中）；
      - `withHostDispatcher()` 便捷构造（组合根同 T-15：`SubAgentDispatchServiceImpl(bridge: AgentRuntimeBridge.instance)`）。
   2. `src/app/services/uctoo/SddProjectsService.cj` 定制区新增 ADR-001 语义化方法：`upsertProject`（按 feature_name 幂等取/建）、`advanceStage`（只改 stage/status，**不触碰 round**）、`bumpRound`（revise 时 +1）、私有 `findByFeatureName`。
      - 刻意让 `advanceStage` 不动 round：阶段推进在同一轮次内，带 round 参数会把 revise 递增的轮次打回 0。
@@ -336,7 +337,7 @@ T-18(cangjie-coder 去子agent化) ───────────────
 ### T-22 派生成本账本（token/duration 入表 + 聚合视图）【v4 新增，建议 B】
 - **目标**：让"这一步派生划算吗"可测量（REQ-SDD-012-B，design §2.10.3）。
 - **步骤**：
-  1. 【人工】执行增量脚本（随 T-13 一并交付）：`sub_agent_invocations` 增加 `contract_type` / `verify_passed` / `verify_errors` / `attempt` / `prompt_tokens` / `completion_tokens` / `total_tokens` 七列（**新表加列，不触碰既有表，§6.7 限量不变**）+ 建 `v_sub_agent_stage_cost` 视图。
+  1. 【人工】执行增量脚本（随 T-13 一并交付）：`sub_agent_invocations` 增加 `contract_type` / `verify_passed` / `verify_errors` / `attempt` / `prompt_tokens` / `completion_tokens` / `total_tokens` 七列（**新表加列，不触碰既有表，符合 §6.7 复用优先**）+ 建 `v_sub_agent_stage_cost` 视图。
   2. 【cangjie-coder】派单收尾处读取模型 `usage` 写四段成本；取不到记 `0` 并在 `error_message` 追加 `token_missing`，**禁止**用字符数折算。
   3. 按 `stage` 聚合导出四张指标：派单次数 / 平均 tokens / 重派率 / 平均耗时。
 - **产出物**：增量 SQL + 取数口径 + 首个工程的成本基线数据。
@@ -354,7 +355,7 @@ T-18(cangjie-coder 去子agent化) ───────────────
   7. **校验自动探测**：新建 `skills/sdd/agents/probe.md` → 无需手工 SQL 即可查出；删除该文件 → DB 对应行消失（约定即注册 + 删除即下线）。
   8. **校验契约校验与成本账本**：故意回传缺章节文档 → 预期两次派单后转人工；查 `v_sub_agent_stage_cost` → 预期各 stage 四项指标齐全。
 - **产出物**：验证报告（可纳入 test-report-template 产物）。
-- **验收**：六步可跑通、闸口可用、子 agent 真派生、自动探测生效、契约校验生效、成本可聚合、落库符合 DATA_CONTRACT、表/列扩张不超 §6.7 限量。
+- **验收**：六步可跑通、闸口可用、子 agent 真派生、自动探测生效、契约校验生效、成本可聚合、落库符合 DATA_CONTRACT、表/列扩张符合 §6.7「复用优先」（确需新增时已论证复用不成立）。
 
 ### T-25 关闭两张新表的人工写入口（前端 + 菜单 + 后端路由）【ADR-001 v2 新增】
 
@@ -419,9 +420,9 @@ T-18(cangjie-coder 去子agent化) ───────────────
 - [ ] 复用项未被重新实现（COMPOSITION 引擎/决策框架/复用表/模板均复用）
 - [ ] 编译 / 类型检查 / lint 通过（人工确认，AI 不运行 cjpm build）
 - [ ] spec/design/tasks 三份文档与最终实现一致（无漂移）
-- [ ] 表/列扩张严格符合 `spec.md §6.7`：新增表 ≤2、新增列 ≤2
+- [ ] 表/列扩张符合铁律 9「复用优先」：优先复用既有表/列；确需新建表/列时，design 中已写明"复用不成立"的理由（旧版"新增表 ≤2、新增列 ≤2"额度已作废）
 - [ ] plugingen 生成的 CRUD 残留（handlers.cj / SKILL.md.tpl 表述 / routes=add/edit/del/list）已清除
-- [ ] 六步走通 + 五个 gate 可用 + revise/abandon 语义正确
+- [ ] 六步走通 + 四闸口可用（spec / design / task / code；research 不设闸口、test 为末步）+ revise/abandon 语义正确
 - [ ] **五个子 agent 声明文件已由同步机制自动入 `agents` 表**（`skill_name='sdd'`，discoverable=true，契约三列非 NULL）
 - [ ] **`SubAgentTool` 已非桩**：派单可产生真实副作用（探针文件落盘）
 - [ ] **上下文按 `task_id` 隔离**：revise 重做时子 agent 不读到上一轮 messages
@@ -486,7 +487,7 @@ T-18(cangjie-coder 去子agent化) ───────────────
   1. **T-19（REQ-SDD-011）已落地**：新增 `src/skill/infrastructure/loaders/bundled_agent_scanner.cj`（`BundledAgentScanner.scan(skillDir)`），扫描 `<skill-root>/agents/` 下 `.md`，取文件名（去后缀）为子 agent 名；**扫描口径对齐 `ChangeDetector.collectMdFiles`**（同一目录、同样只认 `.md`），保证「加载期探测」与「同步期落库」看到同一批声明文件。`SkillManifest` 新增 `bundledAgents: Array<String>`（默认空数组，既有 3 个构造点不受影响）+ `hasBundledAgent(name)`。两个构造点填充：`skill_md_loader.cj`（**真解析点**，链路 `SkillManagementService.loadSkillFromPath` → `SkillLoadingService.loadSkillFromPath` → `SkillMdLoader`）与 `skill_loading_service.cj`（`createSkillManifestFromContent`，有外部调用点 `file_based_skill_repository.cj:72`）。
   2. **T-20（REQ-SDD-011）已落地**：`SubAgentDispatchServiceImpl` 新增 `pickBundledFirst(list, skillName)`，同名多条时按 ① 归属当前技能（`skill_name` 命中）→ ② 全局子 agent（`skill_name` 为空）→ ③ 首条 的顺序挑；按 name 解析分支改用它，`pageSize` 由 10 放宽到 50。**实现口径说明**：bundledAgents 作用域在派单侧以 `skill_name` 过滤表达（T-14 同步已按路径写 `skill_name`），未把内存 manifest 跨层传到派发器——语义等价、改动最小、无新增跨包依赖。
   3. **校验**：`pkggraph.py` 查环 → `SCC size > 1 = NONE`；5 个改动文件块注释深度 0、花括号/圆括号平衡。
-  4. **仍待 T-23 端到端确认**：真实加载时 `bundledAgents` 是否如日志所示探测到 5 个（`sdd-researcher` / `sdd-spec-writer` / `sdd-design-writer` / `sdd-task-planner` / `sdd-tester`；`code` 步不派生，已无 `sdd-code-dispatcher`），以及同名多技能场景下的优先挑选是否生效。
+  4. **仍待 T-23 端到端确认**：真实加载时 `bundledAgents` 是否如日志所示探测到 2 个（`sdd-researcher` / `sdd-tester`；spec/design/task 已改直执行、声明已删，`code` 步不派生），以及同名多技能场景下的优先挑选是否生效。
 
 - 2026-09-27 **v10 修订（T-09 编排入口接线：宿主侧薄路由 + RBAC 注册）**：
   1. **接线背景**：v8 落地 `SddOrchestrationService.runStage` 后**长期无调用方**，六步编排跑不起来；本轮补上宿主侧入口。
@@ -547,6 +548,13 @@ T-18(cangjie-coder 去子agent化) ───────────────
   12. **校验**：`pkggraph.py` → `SCC size > 1 = NONE`；14 个改动 .cj 文件块注释深度 0（`check_comments.py`）。**未编译**，待人工 `cjpm build`（宿主 + `skills/sdd` 两个工程）。
   13. **T-23 转为人工执行**，验证清单见下。
 
+- 2026-11-30 **v16 修订（子 agent 5 → 2 Phase 3 / Phase 4 收尾，技能 1.4.0）**：
+  1. **Phase 3 代码**：`SddOrchestrationController` 的 `run-stage` 与显式点名阶段的 `run` 对 spec/design/task 缺 `agent_id` 直接返回 400（提示补主 agent id）；`SddOrchestrationService.runStage` 文档步缺 `agent_id` 显式失败，不再落到已删除的子 agent。
+  2. **Phase 3 资产**：删除 `agents/sdd-spec-writer.md` / `sdd-design-writer.md` / `sdd-task-planner.md`；`scripts/validate_contracts.mjs` 收敛为"2 真派生 agent + 3 直执行阶段契约"，并对已下线声明给出回滚提示。
+  3. **Phase 4 文档**：`SKILL.md` / `COMPOSITION.yaml` / `DATA_CONTRACT.yaml` / `OPS.md` / `README.md` / `references/{stages,subagent-strategy,host-integration}.md` / `prompts/{spec,design,task}.md` / `evals/evals.json` / `plugin.yaml` 口径统一为"research/test 真派生 + spec/design/task/code 直执行；缺 `agent_id` 400；`directDocStages=false` 仅回滚"。
+  4. **刻意保留**：`subAgentForStage` 的 spec/design/task 映射与开关回退分支，作为文档化回滚路径；删除即丧失回滚能力。
+  5. **校验**：`node skills/sdd/scripts/validate_contracts.mjs` 退出码 0；宿主两个 .cj 文件改动**未编译**，待人工 `cjpm build`；Phase 2 灰度对照并入最终联调（见 T-23 清单第 13–16 项）。
+
 ---
 
 ### T-23 联调验证清单（人工执行，按顺序打勾）
@@ -555,7 +563,7 @@ T-18(cangjie-coder 去子agent化) ───────────────
 
 | # | 步骤 | 预期 |
 |---|---|---|
-| 1 | `SELECT name, agent_type, skill_name, source_path FROM agents WHERE deleted_at IS NULL ORDER BY skill_name, name;` | sdd 5 行 + 其他技能 bundled 子 agent；`skill_name` 非空 |
+| 1 | `SELECT name, agent_type, skill_name, source_path FROM agents WHERE deleted_at IS NULL ORDER BY skill_name, name;` | sdd **2 行**（`sdd-researcher` / `sdd-tester`）+ 其他技能 bundled 子 agent；`skill_name` 非空；spec/design/task 三行已软删（`deleted_at` 非空） |
 | 2 | 新建 `skills/sdd/agents/probe.md`（含 `agent_type: sub`）→ 重启或 `POST /api/v1/uctoo/sync/all` → 再查 ① | 多出 probe 行，`skill_name='sdd'` |
 | 3 | 删除 probe.md → 重启/同步 → 再查 ① | probe 行 `deleted_at` 非空（软删下线） |
 | 4 | `POST /api/v1/uctoo/sdd/start` → `/run`（带 `agent_id`、`auto:false`） | 返回 `crontab_id`，阶段文档落 `specs/{feature_name}/` |
@@ -567,6 +575,10 @@ T-18(cangjie-coder 去子agent化) ───────────────
 | 10 | `SELECT * FROM v_sub_agent_stage_cost;` | 按 `skill_name`+`stage` 给出 invocations/retries/avg_tokens/avg_duration_ms/verify_fail_rate_pct |
 | 11 | `POST /review` `{decision:"abandon"}` | `sdd_projects.status='abandoned'` + `agent_approvals` 有 `sdd-gate-abandon` 留痕 |
 | 12 | 临时删除某子 agent 声明文件并同步下线 → 再跑该步 | **立即失败并提示**，不得静默由主 agent 自写 |
+| 13 | 1.4.0 直执行：跑 spec/design/task 三步（带 `agent_id`，`config.json` 的 `directDocStages=true`） | 三步均落 `specs/{feature}/` 且过 `stage_contracts.json` 契约；`sub_agent_invocations` **只出现 research/test**，不出现 spec/design/task |
+| 14 | 文档步缺 `agent_id`：`POST /run-stage` 跑 spec（body 不带 `agent_id`）；`POST /run` 显式 `stage=spec` 不带 `agent_id` | 两者均 **400**，提示"已切换为主 agent 直执行，请提供 agent_id"；异步自动推进路径在文档步 `success=false` 且 `current_stage` 不推进 |
+| 15 | 回滚路径：从版本库恢复三份 `agents/sdd-{spec-writer,design-writer,task-planner}.md` → 同步 → 把 `directDocStages` 置 `false` 重启后再跑 spec | 回退为派生 `sdd-spec-writer`，产物仍过旧契约（验证兼容路径未腐化）；验证完再删除恢复的文件并置回 `true` |
+| 16 | 写入口关闭（T-25）：直接 `POST /api/v1/uctoo/{sdd_projects,sub_agent_invocations}/{add,edit,del}` 与 `/empty-recycle-bin` | 全部 **404**（路由未注册）；前端列表页无"新增/编辑/删除/恢复"按钮，仅"查看"可用 |
 
 ---
 

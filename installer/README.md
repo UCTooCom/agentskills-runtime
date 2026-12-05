@@ -1,4 +1,4 @@
-# UCToo AgentSkills Runtime Installer（`ucInstaller`）使用文档
+# UCToo AgentSkills-runtime Installer（`ucInstaller`）使用文档
 
 > 工程包名：`uc_installer`（产物亦可称 `ucInstaller.exe`）。
 > 本文件是 installer 的完整使用文档。SDD 工程目录见仓库 `specs/RuntimeNativeInstaller/`

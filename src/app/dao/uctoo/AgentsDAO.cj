@@ -44,8 +44,6 @@ public interface AgentsDAO <: RootDAO {
                 name,
                 agent_type,
                 description,
-                skill_name,
-                profile_skills,
                 status,
                 config,
                 system_prompt,
@@ -75,13 +73,14 @@ public interface AgentsDAO <: RootDAO {
                 capabilities,
                 default_input_types,
                 default_output_types,
-                discoverable
+                discoverable,
+                skill_name,
+                profile_skills,
+                instantiation_policy
             ) values(
 ${arg(entity.name)},
                 ${arg(entity.agentType)},
                 ${arg(entity.description)},
-                ${arg(entity.skillName)},
-                ${arg(entity.profileSkills)},
                 ${arg(entity.status)},
                 ${arg(entity.config)},
                 ${arg(entity.systemPrompt)},
@@ -111,7 +110,10 @@ ${arg(entity.name)},
                 ${arg(entity.capabilities)},
                 ${arg(entity.defaultInputTypes)},
                 ${arg(entity.defaultOutputTypes)},
-                ${arg(entity.discoverable)}
+                ${arg(entity.discoverable)},
+                ${arg(entity.skillName)},
+                ${arg(entity.profileSkills)},
+                ${arg(entity.instantiationPolicy)}
             )
             returning id
         ''').singleFirst<String>() ?? ""
@@ -126,7 +128,7 @@ ${arg(entity.name)},
      */
     func findAgentsById(id: String): Option<AgentsPO> {
         executor.setSql('''
-            select * from agents where id = ${arg(id)}
+            select id, name, agent_type, description, status, config, system_prompt, tools, model, parent_id, user_id, color, background, memory_scope, isolation_mode, max_turns, initial_prompt, creator, created_at, updated_at, deleted_at, version, author, permissions, source_path, sync_status, last_sync_at, aic, identity_status, aip_registered_at, capabilities, default_input_types, default_output_types, discoverable, skill_name, profile_skills, instantiation_policy from agents where id = ${arg(id)}
         ''').first<AgentsPO>()
     }
 
@@ -143,8 +145,6 @@ ${arg(entity.name)},
                 name = ${arg(entity.name)},
                 agent_type = ${arg(entity.agentType)},
                 description = ${arg(entity.description)},
-                skill_name = ${arg(entity.skillName)},
-                profile_skills = ${arg(entity.profileSkills)},
                 status = ${arg(entity.status)},
                 config = ${arg(entity.config)},
                 system_prompt = ${arg(entity.systemPrompt)},
@@ -173,6 +173,9 @@ ${arg(entity.name)},
                 default_input_types = ${arg(entity.defaultInputTypes)},
                 default_output_types = ${arg(entity.defaultOutputTypes)},
                 discoverable = ${arg(entity.discoverable)},
+                skill_name = ${arg(entity.skillName)},
+                profile_skills = ${arg(entity.profileSkills)},
+                instantiation_policy = ${arg(entity.instantiationPolicy)},
                 updated_at = ${arg(DateTime.now())}
             where id = ${arg(entity.id)}
         ''').update
@@ -223,7 +226,7 @@ ${arg(entity.name)},
      */
     func findAllAgentsPage(page: Int64, size: Int64): Pagination<AgentsPO> {
         executor.page<AgentsPO>('''
-            select id, name, agent_type, description, skill_name, status, config, system_prompt, tools, model, parent_id, user_id, color, background, memory_scope, isolation_mode, max_turns, initial_prompt, creator, created_at, updated_at, deleted_at, version, author, permissions, source_path, sync_status, last_sync_at, aic, identity_status, aip_registered_at, capabilities, default_input_types, default_output_types, profile_skills, discoverable from agents order by created_at desc
+            select id, name, agent_type, description, status, config, system_prompt, tools, model, parent_id, user_id, color, background, memory_scope, isolation_mode, max_turns, initial_prompt, creator, created_at, updated_at, deleted_at, version, author, permissions, source_path, sync_status, last_sync_at, aic, identity_status, aip_registered_at, capabilities, default_input_types, default_output_types, discoverable, skill_name, profile_skills, instantiation_policy from agents order by created_at desc
         ''', size, page: page)
     }
 
@@ -236,7 +239,7 @@ ${arg(entity.name)},
      */
     func findAgentsByCreatorPage(creator: String, page: Int64, size: Int64): Pagination<AgentsPO> {
         executor.page<AgentsPO>('''
-            select id, name, agent_type, description, skill_name, status, config, system_prompt, tools, model, parent_id, user_id, color, background, memory_scope, isolation_mode, max_turns, initial_prompt, creator, created_at, updated_at, deleted_at, version, author, permissions, source_path, sync_status, last_sync_at, aic, identity_status, aip_registered_at, capabilities, default_input_types, default_output_types, profile_skills, discoverable from agents where creator = ${arg(creator)} order by created_at desc
+            select id, name, agent_type, description, status, config, system_prompt, tools, model, parent_id, user_id, color, background, memory_scope, isolation_mode, max_turns, initial_prompt, creator, created_at, updated_at, deleted_at, version, author, permissions, source_path, sync_status, last_sync_at, aic, identity_status, aip_registered_at, capabilities, default_input_types, default_output_types, discoverable, skill_name, profile_skills, instantiation_policy from agents where creator = ${arg(creator)} order by created_at desc
         ''', size, page: page)
     }
 
@@ -246,7 +249,7 @@ ${arg(entity.name)},
      */
     func listAllAgents(): ArrayList<AgentsPO> {
         executor.setSql('''
-            select id, name, agent_type, description, skill_name, status, config, system_prompt, tools, model, parent_id, user_id, color, background, memory_scope, isolation_mode, max_turns, initial_prompt, creator, created_at, updated_at, deleted_at, version, author, permissions, source_path, sync_status, last_sync_at, aic, identity_status, aip_registered_at, capabilities, default_input_types, default_output_types, profile_skills, discoverable from agents order by created_at desc
+            select id, name, agent_type, description, status, config, system_prompt, tools, model, parent_id, user_id, color, background, memory_scope, isolation_mode, max_turns, initial_prompt, creator, created_at, updated_at, deleted_at, version, author, permissions, source_path, sync_status, last_sync_at, aic, identity_status, aip_registered_at, capabilities, default_input_types, default_output_types, discoverable, skill_name, profile_skills, instantiation_policy from agents order by created_at desc
         ''').list<AgentsPO>()
     }
 
@@ -260,7 +263,7 @@ ${arg(entity.name)},
             return ArrayList<AgentsPO>()
         }
         executor.setSql('''
-            select id, name, agent_type, description, skill_name, status, config, system_prompt, tools, model, parent_id, user_id, color, background, memory_scope, isolation_mode, max_turns, initial_prompt, creator, created_at, updated_at, deleted_at, version, author, permissions, source_path, sync_status, last_sync_at, aic, identity_status, aip_registered_at, capabilities, default_input_types, default_output_types, profile_skills, discoverable from agents where id ${IN(ids)}
+            select id, name, agent_type, description, status, config, system_prompt, tools, model, parent_id, user_id, color, background, memory_scope, isolation_mode, max_turns, initial_prompt, creator, created_at, updated_at, deleted_at, version, author, permissions, source_path, sync_status, last_sync_at, aic, identity_status, aip_registered_at, capabilities, default_input_types, default_output_types, discoverable, skill_name, profile_skills, instantiation_policy from agents where id ${IN(ids)}
         ''').list<AgentsPO>()
     }
 
@@ -299,7 +302,7 @@ ${arg(entity.name)},
      */
     func findAgentsByFilterPage(link: ?String, description: ?String, deletedAt: ?String, page: Int64, size: Int64): Pagination<AgentsPO> {
         let sql = StringBuilder()
-        sql.append("select id, name, agent_type, description, skill_name, status, config, system_prompt, tools, model, parent_id, user_id, color, background, memory_scope, isolation_mode, max_turns, initial_prompt, creator, created_at, updated_at, deleted_at, version, author, permissions, source_path, sync_status, last_sync_at, aic, identity_status, aip_registered_at, capabilities, default_input_types, default_output_types, profile_skills, discoverable from agents where 1=1")
+        sql.append("select id, name, agent_type, description, status, config, system_prompt, tools, model, parent_id, user_id, color, background, memory_scope, isolation_mode, max_turns, initial_prompt, creator, created_at, updated_at, deleted_at, version, author, permissions, source_path, sync_status, last_sync_at, aic, identity_status, aip_registered_at, capabilities, default_input_types, default_output_types, discoverable, skill_name, profile_skills, instantiation_policy from agents where 1=1")
 
         if (let Some(linkVal) <- link) {
             if (linkVal != "") {
@@ -372,7 +375,7 @@ ${arg(entity.name)},
      */
     func findAgentsByDynamicCondition(whereClause: String, orderByClause: String, page: Int64, size: Int64): Pagination<AgentsPO> {
         let sql = StringBuilder()
-        sql.append("select id, name, agent_type, description, skill_name, status, config, system_prompt, tools, model, parent_id, user_id, color, background, memory_scope, isolation_mode, max_turns, initial_prompt, creator, created_at, updated_at, deleted_at, version, author, permissions, source_path, sync_status, last_sync_at, aic, identity_status, aip_registered_at, capabilities, default_input_types, default_output_types, profile_skills, discoverable from agents")
+        sql.append("select id, name, agent_type, description, status, config, system_prompt, tools, model, parent_id, user_id, color, background, memory_scope, isolation_mode, max_turns, initial_prompt, creator, created_at, updated_at, deleted_at, version, author, permissions, source_path, sync_status, last_sync_at, aic, identity_status, aip_registered_at, capabilities, default_input_types, default_output_types, discoverable, skill_name, profile_skills, instantiation_policy from agents")
 
         if (!whereClause.isEmpty()) {
             sql.append(" where ${whereClause}")

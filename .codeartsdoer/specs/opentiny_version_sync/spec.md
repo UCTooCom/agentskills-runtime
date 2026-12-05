@@ -701,3 +701,11 @@ SSE 帧格式为 `id: N\nevent: T\ndata: ${data}\n\n`，而前端 `parseSSEBlock
 2. **P1 建议合并**：webmcp-cli bridge 架构、adapters、mcp、commands；webmcp-cli-skill 目录重组；tiny-robot 版本升级
 3. **P2 谨慎合并**：tiny-robot kit 核心大改（toolPlugin/skillPlugin/engine）需先完成 API 兼容性评估
 4. **P3 待定评估**：genui-sdk（本地自定义改动状态见 §0.5，明确排除在本组件范围外）；agent-skills webmcp 集成文件（变更显著，建议单列为独立评估批次，见 §5.7 与决策点 D3，不再默认"暂缓"）
+
+## **0.8 本轮（2026-11）增量同步结论**
+
+> 完整记录见同目录 `2026-11-incremental-sync.md`。
+
+- 基线 / HEAD：webmcp-sdk `47a2b03→4422418`、tiny-robot `1b77e17e→b426c6bd`、genui-sdk `60f7af61→1462ef6c`。
+- 核心结论：webmcp-sdk 本地副本已是上游超集，**无需合并**；tiny-robot 采纳 26 个上游新增文件；genui-sdk 采纳 2 个元数据文件；本地二次开发（tiny-robot 4 个独有文件、webmcp-sdk 14 个独有文件、genui-sdk 基准样例）全部保留。
+- 合并原则维持 §0 与本文档一致：优先保留本地二次开发，同功能采纳上游。

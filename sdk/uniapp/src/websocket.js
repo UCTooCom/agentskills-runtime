@@ -1,4 +1,4 @@
-// AgentSkills Runtime WebSocket Manager
+// AgentSkills-runtime WebSocket Manager
 // 处理与 Runtime 的实时 WebSocket 通信
 
 import { DEFAULT_WS_URL } from './constants.js';

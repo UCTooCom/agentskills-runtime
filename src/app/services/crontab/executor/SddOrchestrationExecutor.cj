@@ -36,8 +36,8 @@
  *   `question`    交给子 agent 的上下文包（Isolated 模式下全部上下文靠它）
  *   `task_id` / `parent_task_id` / `output_dir` / `user_id`
  *   `auto`        是否自动推进（默认 true；为 false 时跑完当前步即停表）
- *   `agent_id`    主 agent 定义 id —— **code 步必需**：该步由主 agent 加载编程技能
- *                 后按 SOP 执行（不派生编码子 agent），缺它时 code 步显式失败
+ *   `agent_id`    主 agent 定义 id —— **code 步必需**；spec/design/task 给了就走直执行，
+ *                 缺省则回退派生子 agent（兼容存量调度行）
  *   `language`    cangjie / web / app —— code 步据此选编程技能
  *                 （cangjie-coder / web-coder / app-coder，过渡期路由 fullstack-codegen / frontend-dev）
  *   `allow_missing_upstream`（可选） 指定 stage 且上游产物缺件时放行，默认拦下
@@ -76,7 +76,7 @@ public struct SddParams {
     public let outputDir: String
     public let userId: String
     public let auto: Bool
-    /// 主 agent 定义 id：code 等直执行步用它加载主 agent（缺则显式失败）
+    /// 主 agent 定义 id：code 步必需；spec/design/task 给了就走直执行（缺省回退派生）
     public let agentId: String
     /// 语言标签 cangjie/web/app：code 步选编程技能用
     public let language: String
@@ -162,8 +162,10 @@ public class SddOrchestrationExecutor <: CrontabExecutor {
             return ExecutionResult.failureResult(msg, SddOrchestrationExecutor.calcDuration(startTime), -1)
         }
 
-        // 2) 执行该阶段：派生步（research/spec/design/task/test）走真派生子 agent；
-        //    直执行步（code）走"主 agent + 编程技能 + SOP"（见 SERVICE 的 HOST_DIRECT_STAGES）
+        // 2) 执行该阶段：research/test 走真派生子 agent；
+        //    code 走"主 agent + 编程技能 + SOP"；
+        //    spec/design/task 默认由主 agent 直执行（需 agent_id，缺省回退派生），
+        //    见 SERVICE 的 HOST_DIRECT_STAGES / DOC_DIRECT_STAGES
         let orchestration = SddOrchestrationService.withHostDispatcher()
         // 上下文包由编排服务统一拼（上游产物显式读出），p.question 可空、只当补充说明。
         // 与同步 run-stage 走的是同一个 buildStageQuestion，两条路径口径不再分叉。

@@ -1,12 +1,12 @@
-# AgentSkills Runtime
+# AgentSkills-runtime
 
 [![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-[![Version](https://img.shields.io/badge/version-0.0.30-blue.svg)](https://github.com/uctoo/agentskills-runtime)
+[![Version](https://img.shields.io/badge/version-0.0.31-blue.svg)](https://github.com/uctoo/agentskills-runtime)
 [![Cangjie](https://img.shields.io/badge/language-Cangjie-orange.svg)](https://cangjie-lang.cn/)
 
 ## Project Introduction
 
-AgentSkills Runtime is an AI-driven development framework implemented using the Cangjie programming language. It is a domestic technology stack implementation of open standards including MCP, WebMCP, AgentSkills, and the national standard for agent interconnection GB/Z 185-2026, providing a secure and efficient AI agent runtime environment. It also provides multi-language SDKs to adapt to various tech stacks. It aims to provide a more solid open source infrastructure for AI empowerment across all industries. Open source project address: https://atomgit.com/uctoo/agentskills-runtime and https://github.com/UCTooCom/agentskills-runtime . Companion AI Agent Dashboard open source project: https://atomgit.com/UCToo/web-admin
+AgentSkills-runtime is an AI-driven development framework implemented using the Cangjie programming language. It is a domestic technology stack implementation of open standards including MCP, WebMCP, AgentSkills, and the national standard for agent interconnection GB/Z 185-2026, providing a secure and efficient AI agent runtime environment. It also provides multi-language SDKs to adapt to various tech stacks. It aims to provide a more solid open source infrastructure for AI empowerment across all industries. Open source project address: https://atomgit.com/uctoo/agentskills-runtime and https://github.com/UCTooCom/agentskills-runtime . Companion AI Agent Dashboard open source project: https://atomgit.com/UCToo/web-admin
 
 ### Product Screenshots
 
@@ -37,11 +37,11 @@ AgentSkills Runtime is an AI-driven development framework implemented using the 
 
 ### PC Desktop Client — Fastest Way to Get Started
 
-For most users who just want to run AgentSkills Runtime, **the fastest path is to install the PC desktop client** — no need to clone the source, set up the Cangjie toolchain, or configure a database. The desktop app bundles the Cangjie-language runtime kernel, an embedded PostgreSQL, and the web-admin management frontend into a single install-and-run experience.
+For most users who just want to run AgentSkills-runtime, **the fastest path is to install the PC desktop client** — no need to clone the source, set up the Cangjie toolchain, or configure a database. The desktop app bundles the Cangjie-language runtime kernel, an embedded PostgreSQL, and the web-admin management frontend into a single install-and-run experience.
 
 - **Repository**: <https://atomgit.com/UCToo/agentskills-runtime-pc>
 - **Tech stack**: Electron 42 + Vue 3 + Vite 8
-- **Version**: 0.1.0 · **App ID**: `com.uctoo.agentskills-runtime-pc` · **Product name**: AgentSkills Runtime
+- **Version**: 0.1.0 · **App ID**: `com.uctoo.agentskills-runtime-pc` · **Product name**: AgentSkills-runtime
 - **What it does**: on first launch it auto-extracts the runtime, initializes PostgreSQL, generates the `.env` config, then brings up the PostgreSQL → runtime → web-admin service chain and lands you on the AI Builder homepage
 - **Extras**: registers the `agentskills://` custom protocol, supports auto-launch on boot, system tray, and auto-update via electron-updater
 
@@ -59,7 +59,7 @@ If you prefer to run the runtime kernel directly from source (e.g. for server de
 
 ## Overview
 
-AgentSkills Runtime is a comprehensive framework for building and executing AI agent skills. It provides a secure, portable, and intelligent runtime environment for AI agent tools that follow the agentskills standard. The framework is built on the Cangjie programming language and incorporates advanced features from the UCToo project architecture.
+AgentSkills-runtime is a comprehensive framework for building and executing AI agent skills. It provides a secure, portable, and intelligent runtime environment for AI agent tools that follow the agentskills standard. The framework is built on the Cangjie programming language and incorporates advanced features from the UCToo project architecture.
 
 The framework includes:
 - Support for the agentskills standard, including loading and validation of SKILL.md files
@@ -107,7 +107,7 @@ Build a domestically developed and controllable AI agent skill runtime, promote 
 This work targets real financial industry business scenarios, using "Investment Research Assistant" as the typical application, automating the full pipeline: automated fetching → data cleaning → factor extraction → report generation → database persistence → daily investment brief:
 
 1. **Intelligent Investment Research & Daily Brief**: Automatically fetches multi-source data (market data, announcements, news), cleans and deduplicates, extracts key investment factors (valuation, financials, events, sentiment), generates structured daily investment briefs, writes company data to the `company` table and research reports to the `tasks` table, visualized through the aibuilder module.
-2. **Financial Industry Agent Infrastructure**: AgentSkills Runtime provides a standardized skill runtime environment (SKILL.md loading/validation, WASM sandbox, RBAC permissions, MCP/WebMCP integration, audit logs), enabling rapid development and secure operation of financial business Agents.
+2. **Financial Industry Agent Infrastructure**: AgentSkills-runtime provides a standardized skill runtime environment (SKILL.md loading/validation, WASM sandbox, RBAC permissions, MCP/WebMCP integration, audit logs), enabling rapid development and secure operation of financial business Agents.
 3. **Financial Business System Integration**: Built on the Cangjie-language high-performance application server (HTTP/HTTPS, WebSocket, SSE), Agents seamlessly integrate with traditional financial ICT infrastructure.
 
 #### Reference Resources (A Complete Run Flow & Outputs)
@@ -136,7 +136,7 @@ To inspect the actual run-flow logs, working outputs, and SDD engineering direct
 
 ### 4.3 Business Model
 
-1. **Open Source Community Edition (Free)**: AgentSkills Runtime is MIT-licensed, providing the complete skill runtime environment and the investment-research-assistant skill to attract developer ecosystem participation.
+1. **Open Source Community Edition (Free)**: AgentSkills-runtime is MIT-licensed, providing the complete skill runtime environment and the investment-research-assistant skill to attract developer ecosystem participation.
 2. **Enterprise Private Deployment (License)**: For financial institutions requiring private deployment with PostgreSQL, RBAC, audit logs, and domestic tech stack (Cangjie + Ascend computing), billed as annual License.
 3. **Cloud Service Subscription (SaaS)**: Managed Agent runtime platform and intelligent research service subscription, billed per seat/API usage.
 4. **Value-Added Services**: Industry skill customization, data source integration, deployment & operations, training and technical support.
@@ -160,7 +160,7 @@ This implementation follows clean architecture principles with clear separation 
 
 ### GB/Z 185-2026 National Standard for Agent Interconnection Support
 
-AgentSkills Runtime has implemented support for the national standard "Artificial Intelligence - Agent Interconnection" (GB/Z 185.1~185.7-2026), adopting a **dual-mode layered architecture**:
+AgentSkills-runtime has implemented support for the national standard "Artificial Intelligence - Agent Interconnection" (GB/Z 185.1~185.7-2026), adopting a **dual-mode layered architecture**:
 
 - **Local Mode**: For agent collaboration within the same system, reusing the existing uctoo_user + RBAC system for identity management, agent_messages + agent_tasks for message passing, and extending the national standard data models (ACS description format, interaction message/task/session structures). The system runs in local mode by default.
 - **Interconnection Mode**: For scenarios requiring interconnection with agents in external systems, fully implementing GB/Z 185.2~185.7 capabilities on top of local mode, integrating with ACPs registry service, CA service, discovery service, and MQ service, with AIC identity codes, CAI credentials, and mTLS authentication. Interconnection mode is a superset of local mode.
@@ -281,7 +281,7 @@ The API layer now provides real functionality using underlying services:
 
 ## Built-in Tools v2.0
 
-AgentSkills Runtime v2.0 provides a complete set of built-in tools supporting CLI, HTTP, and internal API invocation methods, all integrated with the RBAC permission system.
+AgentSkills-runtime v2.0 provides a complete set of built-in tools supporting CLI, HTTP, and internal API invocation methods, all integrated with the RBAC permission system.
 
 ### Tool Categories
 
@@ -347,7 +347,7 @@ Detailed documentation: [Built-in Tools Documentation](./docs/builtin-tools.md)
 
 ## High-Performance Application Server
 
-AgentSkills Runtime includes a high-performance HTTP/HTTPS application server providing enterprise-level API service capabilities.
+AgentSkills-runtime includes a high-performance HTTP/HTTPS application server providing enterprise-level API service capabilities.
 
 ### Server Features
 
@@ -467,7 +467,7 @@ cjpm run --skip-build --name magic.app
 
 ### Simplest Usage Solution (Recommended)
 
-If you want to quickly experience AgentSkills Runtime's capabilities, **you don't need to download the source code of this project**. Simply clone the UCToo project:
+If you want to quickly experience AgentSkills-runtime's capabilities, **you don't need to download the source code of this project**. Simply clone the UCToo project:
 
 #### Deployment Steps
 
@@ -493,7 +493,7 @@ If you want to quickly experience AgentSkills Runtime's capabilities, **you don'
    - Create administrator account
 
 4. **Use JavaScript SDK in web-admin**
-   - After installation, web-admin has built-in AgentSkills Runtime JavaScript SDK
+   - After installation, web-admin has built-in AgentSkills-runtime JavaScript SDK
    - Install and start agentskills-runtime through the installation wizard or configuration page in web-admin management backend
 
 5. **Login to Use Agent Applications**
@@ -556,7 +556,7 @@ For detailed instructions on running the API service, see [API Service Run Guide
 
 ### Code Generation Tools (crudgen / crudweb)
 
-AgentSkills Runtime includes two built-in code generation tools that automatically generate backend CRUD modules and frontend Web pages from database table structures, implementing Code Definition Specification (CDS) features to ensure architectural stability.
+AgentSkills-runtime includes two built-in code generation tools that automatically generate backend CRUD modules and frontend Web pages from database table structures, implementing Code Definition Specification (CDS) features to ensure architectural stability.
 
 > **Important**: You must use the `cjpm run` command to execute code generation tools. Do not run exe files directly from the target directory (DLL path issues will cause startup failures). The working directory must be the agentskills-runtime project root directory.
 
@@ -696,7 +696,7 @@ database (root menu)
 
 ### Everything is a Skill: Plugin System Complete Guide
 
-AgentSkills Runtime follows the "**Everything is a Skill**" design philosophy — all new capabilities are delivered exclusively in plugin form, with no new code appended to `src/app` or `AutoRouteConfig.cj`. The plugin system evolves through four phases:
+AgentSkills-runtime follows the "**Everything is a Skill**" design philosophy — all new capabilities are delivered exclusively in plugin form, with no new code appended to `src/app` or `AutoRouteConfig.cj`. The plugin system evolves through four phases:
 
 | Phase | Version | Milestone | Status |
 |-------|---------|-----------|--------|
@@ -916,7 +916,7 @@ Following the [uctoo-v4 Module Development Specification](docs/uctoo-v4/uctoo-v4
 
 ### Building Release Packages
 
-AgentSkills Runtime provides an automated packaging script to build release packages from source.
+AgentSkills-runtime provides an automated packaging script to build release packages from source.
 
 #### Build Steps
 
@@ -925,7 +925,14 @@ AgentSkills Runtime provides an automated packaging script to build release pack
 cjpm build
 
 # 2. Run the packaging script (automatically reads version from cjpm.toml)
+#    Plugin lightweighting is on by default: per-skill host runtime DLLs are
+#    excluded automatically (-26.6% tar.gz savings).
+#    For CI add --strict-lw: abort on any unverified DLL so missing-DLL plugins
+#    never ship.
 cjpm run --skip-build --name magic.scripts.package_release
+
+# (optional) Strict verification mode
+# cjpm run --skip-build --name magic.scripts.package_release --run-args "--strict-lw"
 ```
 
 #### Packaging Script Features
@@ -933,7 +940,40 @@ cjpm run --skip-build --name magic.scripts.package_release
 - **Automatic Version Detection**: Reads version number from `cjpm.toml` file
 - **Automatic Platform Detection**: Automatically detects current OS and architecture
 - **Lean Packaging**: Automatically excludes examples, tests, and other non-essential modules
-- **Complete Dependencies**: Includes all runtime-required DLL files
+- **Host Runtime DLLs**: Top-level `bin/` ships all runtime dependencies (plugin_spi / fountain / json4cj / cordis_* …)
+- **Lightweight Plugins** (v0.0.31+, default on): Rule 1.5 automatically excludes host runtime DLLs from per-skill binary directories (−26.6% size reduction); plugin-only dependencies declared via `uniqueDeps` get auto-shipped, or fall through `[LW-AUTO]` as a fail-safe; end-of-run `[LW-VERIFY]` summary with optional `--strict-lw` abort-on-failure for CI
+- **Built-in Skills & Plugins**: Skills with a `plugin.yaml` are packaged under `bin/skills/{name}/` alongside their executables and assets
+- **Version Stamp**: Generates `release/VERSION` (version / platform / build time)
+
+#### Plugin Lightweighting (v0.0.31+, default on)
+
+**Measured gain**: tar.gz dropped from 675,818 KB (2026/11/3) to **495,923 KB (2026/11/4)** — a reduction of **179,895 KB (−26.6% / −175.7 MB)**. The per-skill `target/release/bin/` directory went from 674 runtime DLLs (342.1 MB) down to **DLL = 0**.
+
+**Default slimming (zero extra flags)**: the packaging script `package_release` applies rule 1.5 in `isExcludedBy`, which drops every `.dll / .so / .dylib` under `skills/{name}/target/release/bin/`. Those runtime DLLs are already shipped in the host `bin/`. L3 process plugins get the host `bin/` prepended to `PATH` by `CordisHostManager` at spawn time (REQ-LW-001); L2 dynamic-library plugins register a single `SetDllDirectory` at host startup via `PluginDylibLoader` (REQ-LW-002). Plugin packages therefore contain only the plugin executable / business DLL plus SKILL.md, plugin.yaml, scripts/, and other assets — not hundreds of redundant host-dependency copies.
+
+**Unique dependencies** (DLLs that the host does **not** ship, REQ-LW-005 / REQ-LW-007) are handled through three paths:
+
+| Source | Behaviour | Log tag |
+|--------|-----------|---------|
+| Declared in `plugin.yaml` `uniqueDeps: ["my_sdk"]` and host already has it | Do not ship | `[LW-OK]` |
+| Declared in `uniqueDeps` but host lacks it | Copy from `libs/{dep}` or `{dep}@org` build output into both copies of the skill directory | `[LW-COPY]` |
+| Not declared but present in the plugin's build output (auto fail-safe) | Also shipped, so packages don't ship missing-DLL plugins | `[LW-AUTO]` + `[LW-HINT]` asking to add the dep to `uniqueDeps` |
+
+> **Correctness guard**: host-owned DLLs are collected by `collectHostProvidedDlls`, which scans both `target/release/bin` and `target/release/<dep>/` to avoid misclassifying cordis-family dependencies as "unique" (PS-SKILLS runs before PS-T029, so cordis DLLs have not yet been copied into `bin/`).
+
+**Strict verification flag**:
+
+```bash
+# Default: verify-only reports; packaging completes regardless
+cjpm run --skip-build --name magic.scripts.package_release
+
+# Strict mode: abort on unverified DLLs (useful in CI)
+cjpm run --skip-build --name magic.scripts.package_release --run-args "--strict-lw"
+```
+
+At the end of the run you will see `[LW-VERIFY] Summary: N plugin binaries, M shipped unique DLLs, X MB total binary volume` followed by `Result: PASSED / FAILED`.
+
+**Backward compatible**: old `plugin.yaml` files without a `uniqueDeps` field fall through the auto-fail-safe path and package without errors. The `plugingen` template writes `uniqueDeps: []` as a header-area (outside AutoCreateCode protection) placeholder; regenerating never overwrites developer-entered values. Full engineering docs live under `specs/plugin-lightweight/`.
 
 #### Output Files
 
@@ -951,9 +991,16 @@ release/
 
 ```
 release/
-├── bin/                    # Executables and all DLLs
+├── bin/                    # Executables and all host runtime DLLs
 │   ├── agentskills-runtime.exe  # Main entry point
-│   └── *.dll               # All dependency libraries
+│   ├── *.dll               # Host runtime dependencies (plugin_spi / fountain / json4cj / cordis_* …)
+│   └── skills/             # Skill-Plugin fusion dir (skill = SKILL.md + plugin.yaml + executable; no top-level plugins/)
+│       └── long-running-task/
+│           ├── plugin.yaml
+│           ├── SKILL.md
+│           ├── scripts/
+│           └── target/release/bin/
+│               └── skill_long-running-task.exe   # ← exe only; host runtime DLLs excluded by rule 1.5
 ├── magic/                  # Runtime modules
 ├── commonmark4cj/          # Markdown parser
 ├── yaml4cj/                # YAML parser
@@ -986,9 +1033,11 @@ cp .env.example bin/.env
 
 > **Note**: Starting from v0.0.21, `cjpm build` automatically executes the packaging script after completion. The generated release packages are located in the `target/release` directory.
 >
-> Manual packaging command is still available (optional):
+> Manual packaging command is still available (optional; add `--skip-build` if you have already compiled):
 > ```bash
-> cjpm run --name magic.scripts.package_release
+> cjpm run --skip-build --name magic.scripts.package_release
+> # CI strict verification (abort on unverified DLLs):
+> # cjpm run --skip-build --name magic.scripts.package_release --run-args "--strict-lw"
 > ```
 
 ### API Endpoints
@@ -1557,4 +1606,4 @@ Thanks for the support from the following open source projects and communities:
 </p>
 
 ---
-**AgentSkills Runtime - Making AI Development Simpler, Safer, and Faster!**
+**AgentSkills-runtime - Making AI Development Simpler, Safer, and Faster!**

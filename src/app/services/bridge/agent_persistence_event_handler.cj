@@ -4,7 +4,8 @@
 package magic.app.services.bridge
 
 import magic.interaction.{EventHandlerManager, AgentStartEvent, AgentEndEvent, ChatModelEndEvent, AgentStartEventHandler, AgentEndEventHandler, ChatModelEndEventHandler, EventResponse}
-import magic.core.agent.{AgentResponse, AgentResponseStatus, AgentTerminationReason}
+import magic.core.agent.{Agent, AgentResponse, AgentResponseStatus, AgentTerminationReason}
+import magic.skill.SkillAwareAgent
 import magic.app.models.uctoo.{AgentTasksPO, AgentMessagesPO, AgentContextsPO, AgentMemoriesPO, AgentsPO}
 import magic.app.services.uctoo.{AgentTasksService, AgentMessagesService, AgentContextsService, AgentMemoriesService, AgentsService}
 import magic.log.LogUtils
@@ -52,6 +53,20 @@ public class AgentPersistenceEventHandler {
     private let agentsService = AgentsService()
     private let activeTasks = ConcurrentHashMap<String, String>()
     private let agentUuidCache = ConcurrentHashMap<String, String>()
+
+    /// 同一时刻两个用户可能各跑一个同名 MAIN agent。
+    /// 用 agentName 当 activeTasks 的 key 会让后一个任务覆盖前一个，
+    /// 最终 A 的回答被记到 B 的任务上。这里优先用 agent 实例自带的会话 ID 隔离，
+    /// 再拼上 agentName 区分会话内的主/子 agent；非 SkillAwareAgent 走兼容键。
+    private func resolveTaskKey(agent: Agent, agentName: String): String {
+        if (let Some(sa) <- (agent as SkillAwareAgent)) {
+            let sid = sa.sessionId
+            if (!sid.isEmpty()) {
+                return "s:" + sid + "|" + agentName
+            }
+        }
+        return "a:" + agentName
+    }
 
     private func resolveAgentUuid(agentName: String): String {
         if (let Some(cached) <- agentUuidCache.get(agentName)) {
@@ -104,7 +119,7 @@ public class AgentPersistenceEventHandler {
                 let taskResult = DbSerialLock.withLock({ => tasksService.create(taskPo, agentName) })
                 if (taskResult.success) {
                     let dbTaskId = if (let Some(data) <- taskResult.data) { data.id } else { "" }
-                    activeTasks.add(agentName, dbTaskId)
+                    activeTasks.add(resolveTaskKey(event.agent, agentName), dbTaskId)
                     LogUtils.info("AgentPersistenceEventHandler: created task ${dbTaskId} for agent ${agentName}")
                 } else {
                     LogUtils.error("AgentPersistenceEventHandler: create task FAILED for agent ${agentName}, reason: ${reasonStr(taskResult.reason)}")
@@ -184,7 +199,7 @@ public class AgentPersistenceEventHandler {
                 po.content = Some(toJsonString(content))
                 po.status = Some(1)
                 po.creator = Some(agentUuid)
-                let taskIdOpt = activeTasks.get(agentName)
+                let taskIdOpt = activeTasks.get(resolveTaskKey(event.agent, agentName))
                 if (let Some(taskId) <- taskIdOpt) {
                     po.taskId = Some(taskId)
                 }
@@ -206,7 +221,7 @@ public class AgentPersistenceEventHandler {
             try {
                 let agentUuid = resolveAgentUuid(agentName)
 
-                if (let Some(taskId) <- activeTasks.get(agentName)) {
+                if (let Some(taskId) <- activeTasks.get(resolveTaskKey(event.agent, agentName))) {
                     let po = AgentTasksPO()
                     po.id = taskId
                     // Ch0 中断语义：状态必须由终止原因推导，不能一律写 completed(2)。
@@ -232,7 +247,7 @@ public class AgentPersistenceEventHandler {
                     po.result = resultContent
                     let updateResult = DbSerialLock.withLock({ => tasksService.update(taskId, po) })
                     if (updateResult.success) {
-                        activeTasks.remove(agentName)
+                        activeTasks.remove(resolveTaskKey(event.agent, agentName))
                         LogUtils.info("AgentPersistenceEventHandler: updated task ${taskId} to status=${finalStatus} (2=completed 3=failed 4=cancelled 5=步数耗尽未闭环) for agent ${agentName}")
                     } else {
                         LogUtils.error("AgentPersistenceEventHandler: update task FAILED for ${taskId}, reason: ${reasonStr(updateResult.reason)}")
@@ -254,7 +269,7 @@ public class AgentPersistenceEventHandler {
                     let checkpointManager = CheckpointManager()
                     try {
                         let execution = resp.execution
-                        let taskIdOpt = activeTasks.get(agentName)
+                        let taskIdOpt = activeTasks.get(resolveTaskKey(event.agent, agentName))
                         let taskId = match (taskIdOpt) { case Some(t) => Some(t); case None => None<String> }
                         checkpointManager.saveCheckpoint(agentUuid, execution, taskId)
                         LogUtils.info("AgentPersistenceEventHandler: saved checkpoint for agent ${agentName}")

@@ -66,6 +66,8 @@ public class UserHasRolesService {
             if (!id.isEmpty()) {
                 entity.id = id
                 LogUtils.info("UserHasRolesService", "=== Create success: entity.id=${entity.id} ===")
+                // P3-T25 双触发失效：角色变更 → 该用户的有效权限缓存立即失效
+                invalidateCapabilityCache(entity.userId)
                 return APIResult<UserHasRolesPO>(entity)
             } else {
                 LogUtils.error("UserHasRolesService", "=== Create failed: id is empty ===")
@@ -125,6 +127,11 @@ public class UserHasRolesService {
             let rows = getExecutor().updateUserHasRoles(existingEntity)
             
             if (rows > 0) {
+                // P3-T25 双触发失效：角色变更 → 旧/新用户的有效权限缓存立即失效
+                invalidateCapabilityCache(existingEntity.userId)
+                if (existingEntity.userId != entity.userId && entity.userId.size > 0) {
+                    invalidateCapabilityCache(entity.userId)
+                }
                 return APIResult<UserHasRolesPO>(existingEntity)
             } else {
                 return APIResult<UserHasRolesPO>(false, "更新失败")
@@ -184,6 +191,9 @@ public class UserHasRolesService {
             }
             
             if (rows > 0) {
+                // P3-T25 双触发失效：角色解绑 → 该用户的有效权限缓存立即失效
+                let removed = existing.getOrThrow()
+                invalidateCapabilityCache(removed.userId)
                 return APIResult<Bool>(true)
             } else {
                 return APIResult<Bool>(false, "删除失败")
@@ -929,6 +939,43 @@ public class UserHasRolesService {
             getExecutor().findUserHasRolesByUserId(userId)
         } catch (e: Exception) {
             ArrayList<UserHasRolesPO>()
+        }
+    }
+
+    /**
+     * 根据角色ID反查持有该角色的用户关联（P3-T25 缓存失效用）。
+     *
+     * 用途：角色授权变更时，找出所有受影响的用户以打掉能力交集缓存。
+     *
+     * @param roleId 角色ID
+     * @return 用户角色关联列表
+     */
+    public func findByRoleId(roleId: String): ArrayList<UserHasRolesPO> {
+        try {
+            getExecutor().findUserHasRolesByRoleId(roleId)
+        } catch (e: Exception) {
+            LogUtils.warn("[UserHasRolesService] findByRoleId failed: ${e.message}")
+            ArrayList<UserHasRolesPO>()
+        }
+    }
+
+    /**
+     * P3-T25 双触发失效：角色关联变更后立即打掉该用户的有效权限缓存。
+     *
+     * 缓存键为 `user|def`，角色变更只影响 rbacPermissions(user) 这一侧，
+     * 故按 user 前缀全量失效该用户的全部条目。
+     *
+     * 失败不影响主流程（缓存 60s 后自然过期，只影响生效时效）。
+     */
+    private func invalidateCapabilityCache(userId: String): Unit {
+        if (userId.isEmpty()) {
+            return
+        }
+        try {
+            let invalidator = AgentCapabilityCacheInvalidator(this)
+            invalidator.invalidateByUser(userId)
+        } catch (e: Exception) {
+            LogUtils.warn("[UserHasRolesService] invalidate capability cache failed: ${e.message}")
         }
     }
 }

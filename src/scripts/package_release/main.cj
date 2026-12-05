@@ -6,7 +6,7 @@ package magic.scripts.package_release
 import std.fs.*
 import std.process.{launch, ProcessRedirect, SubProcess}
 import std.convert.*
-import std.collection.{ArrayList, HashSet}
+import std.collection.{ArrayList, HashSet, HashMap}
 import std.env.getVariable
 import std.time.DateTime
 import std.unicode.*
@@ -291,7 +291,10 @@ func runSeedExportStep(rootPath: Path): Bool {
     args.add("export")
     // cwd = 仓库根：db export 从 cwd 读 .env 的 DATABASE_URL，并写 sql/uctooDB.sql。
     try {
-        let proc = launch(installerExe.toString(), args, workingDirectory: Some(rootPath))
+        // std.process.launch 的 arguments 形参是 Array<String>（见 src/utils/os.cj:81
+        // 的签名注记与 :86 newProcess 的 args: Array<String>），ArrayList 须显式转数组；
+        // workingDirectory!: ?Path 传 Some(Path) 保持不变。
+        let proc = launch(installerExe.toString(), args.toArray(), workingDirectory: Some(rootPath))
         let exitCode = proc.wait()
         if (exitCode != 0) {
             println("  [ERROR] `uc_installer db export` 退出码 ${exitCode.toString()}，种子导出失败。")
@@ -413,6 +416,16 @@ func isExcludedBy(rel: String, exclude: HashSet<String>, excludeFiles: HashSet<S
     if (base.endsWith(".log")) {
         return true
     }
+    // 规则 1.5（轻量化方案 REQ-LW-003）：target/release/bin 下的动态库一律排除
+    // 宿主 bin/ 已包含全部运行时依赖 DLL（plugin_spi / fountain / cangjie-runtime 等），
+    // 插件子进程通过 PATH 注入（CordisHostManager）自动从宿主 bin/ 解析。
+    // 独有依赖 DLL 不在此排除——在 runSkillCopyStep 的独有依赖校验步骤中单独处理。
+    if (r.startsWith("target/release/bin/")) {
+        let lower = base.toAsciiLower()
+        if (lower.endsWith(".dll") || lower.endsWith(".so") || lower.endsWith(".dylib")) {
+            return true
+        }
+    }
     // 规则 4：目录名段排除
     for (p in parts) {
         if (exclude.contains(p)) {
@@ -422,38 +435,84 @@ func isExcludedBy(rel: String, exclude: HashSet<String>, excludeFiles: HashSet<S
     return false
 }
 
-/// 递归复制技能目录到 destDir，跳过 exclude 中的目录与 excludeFiles 中的文件
-/// （src / .git / node_modules / 构建缓存，以及 target 下除 release/bin 外的部分，
-/// 还有依赖 example 泄漏产物与 .cjo 中间对象）。
-/// 复用 safeCopy（自动创建父目录、失败仅告警），返回复制的文件数。
-func copySkillDir(srcDir: Path, destDir: Path, exclude: HashSet<String>, excludeFiles: HashSet<String>): Int64 {
-    let count = [0]
-    let srcStr = srcDir.toString()
-    Directory.walk(srcDir.toString()) { fileInfo =>
-        if (!fileInfo.isDirectory()) {
-            let full = fileInfo.path.toString()
+/// 目录级剪枝：判定是否「不必递归进入」某个子目录。
+/// 只用于优化遍历，不替代文件级的 isExcludedBy。两条规则都保证被剪目录下
+/// 的所有文件本来就会被 isExcludedBy 排除，因此剪枝不改变最终随包文件集合：
+///   ① 任一路径段命中 exclude 目录名（src / .git / 构建缓存...）
+///      -> 该目录下所有文件必被 isExcludedBy 规则 4 排除；
+///   ② target 分支只放行 target/release/bin 及其祖先链与子目录
+///      -> 其余 target 分支下所有文件必被 isExcludedBy 规则 1 排除。
+/// 这样可避免把 L3 插件的大型构建缓存目录整个遍历一遍。
+func isPrunedSkillDir(rel: String, exclude: HashSet<String>): Bool {
+    let parts = rel.split("/")
+    for (p in parts) {
+        if (exclude.contains(p)) {
+            return true
+        }
+    }
+    if (rel == "target" || rel.startsWith("target/")) {
+        let keep = rel == "target" || rel == "target/release" ||
+                   rel == "target/release/bin" || rel.startsWith("target/release/bin/")
+        if (!keep) {
+            return true
+        }
+    }
+    return false
+}
+
+/// copySkillDir 的递归体：curDir 为当前遍历层路径，srcRoot 为技能源根（用于算相对路径）。
+/// 目录级剪枝见 isPrunedSkillDir；文件级过滤仍统一交给 isExcludedBy。
+func copySkillDirRec(curDir: String, srcRoot: String, destDir: Path,
+                     exclude: HashSet<String>, excludeFiles: HashSet<String>): Int64 {
+    var count: Int64 = 0
+    try {
+        for (info in Directory.readFrom(curDir)) {
+            let full = info.path.toString()
             var rel = full
-            if (full.startsWith(srcStr)) {
-                rel = full.replace(srcStr, "")
+            if (full.startsWith(srcRoot)) {
+                rel = full.replace(srcRoot, "")
             }
             while (rel.startsWith("\\") || rel.startsWith("/")) {
                 rel = rel[1..]
             }
-            if (!isExcludedBy(rel, exclude, excludeFiles)) {
+            let normRel = rel.replace("\\", "/")
+            if (info.isDirectory()) {
+                if (isPrunedSkillDir(normRel, exclude)) {
+                    continue
+                }
+                count = count + copySkillDirRec(full, srcRoot, destDir, exclude, excludeFiles)
+            } else if (!isExcludedBy(rel, exclude, excludeFiles)) {
                 let dest = Path("${destDir}/${rel}")
                 if (safeCopy(full, dest.toString(), true)) {
-                    count[0] = count[0] + 1
+                    count = count + 1
                 }
             }
         }
+    } catch (e: Exception) {
+        // 单个子目录不可读时不中断整体复制（与 collectReleaseFiles 同款兜底）
+        println("  [WARN] Failed to traverse skill dir ${curDir}: ${e.message}")
     }
-    return count[0]
+    return count
+}
+
+/// 递归复制技能目录到 destDir，跳过 exclude 中的目录与 excludeFiles 中的文件
+/// （src / .git / node_modules / 构建缓存，以及 target 下除 release/bin 外的部分，
+/// 还有依赖 example 泄漏产物与 .cjo 中间对象）。
+/// 复用 safeCopy（自动创建父目录、失败仅告警），返回复制的文件数。
+///
+/// 关键：std.fs.Directory.walk 的官方契约是**非递归**的（见 CangjieSkills
+/// references/api/std/fs/classes/directory/walk.md）。旧实现用它只能复制技能目录的
+/// 直接子文件，scripts/ 与 target/release/bin/ 下的 L3 产物、随包资源全部漏掉，
+/// 只能靠 PS-LRT-01 / PS-T029 额外补。这里改用 Directory.readFrom 自行递归，
+/// 与同文件 collectReleaseFiles 及官方示例 examples.files.recursive-directory-walk 同款。
+func copySkillDir(srcDir: Path, destDir: Path, exclude: HashSet<String>, excludeFiles: HashSet<String>): Int64 {
+    return copySkillDirRec(srcDir.toString(), srcDir.toString(), destDir, exclude, excludeFiles)
 }
 
 /// PS-SKILLS: 按 skills/release-skills.json 白名单，把开发目录 skills/{name} 整目录
 /// 复制到发布包 bin/skills/{name} 与 skills/{name}（cwd-from-root 兜底，与 AGENTS.md 双拷贝一致）。
 /// 该文件是技能随包发布的唯一真相源；缺失或为空则中止打包，避免发布不完整的技能目录。
-func runSkillCopyStep(rootPath: Path): Bool {
+func runSkillCopyStep(rootPath: Path, strictLw: Bool): Bool {
     println("")
     println("[STEP] Packaging allowlisted skills (skills/release-skills.json -> bin/skills/ + skills/)...")
     let configPath = Path("${rootPath}/skills/release-skills.json")
@@ -501,6 +560,10 @@ func runSkillCopyStep(rootPath: Path): Bool {
     var copiedSkills = 0
     var missingSkills = 0
     var totalFiles = 0
+    let hostBinDir = binDir  // 宿主 bin/（target/release/bin），用于检查独有依赖是否宿主已有
+    // 每个技能实际随包的独有依赖 DLL 清单，供末尾轻量化校验（REQ-LW-008）比对
+    let shippedDeps = HashMap<String, HashSet<String>>()
+    let lwOs = getOsName()
     for (name in skills) {
         let srcDir = Path("${rootPath}/skills/${name}")
         if (!exists(srcDir)) {
@@ -512,7 +575,17 @@ func runSkillCopyStep(rootPath: Path): Bool {
         let n2 = copySkillDir(srcDir, Path("${rootSkills}/${name}"), exclude, excludeFiles)
         copiedSkills = copiedSkills + 1
         totalFiles = totalFiles + n1 + n2
-        println("  [OK] ${name}: bin/skills + skills 各 ${n1.toString()} 文件")
+        println("  [OK] ${name}: bin/skills + skills 各 ${n1.toString()} 文件（规则 1.5 已排除宿主依赖 DLL）")
+
+        // ── 独有依赖处理（REQ-LW-005 声明随包 + REQ-LW-007 自动识别）────────────
+        // 规则 1.5 排除了 target/release/bin 下所有 DLL；宿主 bin/ 里没有的独有依赖
+        // 必须重新随包，否则插件在目标机器上缺库。这里同时处理两条来源：
+        //   ① plugin.yaml 的 uniqueDeps（开发者显式声明，优先）
+        //   ② 自动识别：插件构建产物里宿主 bin/ 没有的 DLL（fail-safe，防漏声明）
+        let shipped = handleUniqueDepsForSkill(name, srcDir.toString(), hostBinDir.toString(),
+                                               binSkills.toString(), rootSkills.toString(),
+                                               rootPath.toString(), lwOs)
+        shippedDeps.add(name, shipped)
     }
     var exclStr = ""
     var firstExcl = true
@@ -535,13 +608,21 @@ func runSkillCopyStep(rootPath: Path): Bool {
     println("  [INFO] 共发布 ${copiedSkills.toString()} 个技能（缺失 ${missingSkills.toString()}），复制文件 ${totalFiles.toString()} 个")
     println("  [INFO] 排除目录：${exclStr}")
     println("  [INFO] 排除文件：${fileStr}")
-    println("  [INFO] 排除目录：${exclStr}")
+
+    // ===== 轻量化校验（REQ-LW-008）=====
+    // 独立复查落盘结果：技能二进制目录下只允许出现 exe 与已登记随包的独有依赖 DLL，
+    // 出现其它 DLL 说明瘦身被绕过（可能是其它步骤回写），需要人工介入。
+    let verifyOk = runLightweightVerifyStep(binSkills.toString(), skills, shippedDeps)
+    if (!verifyOk && strictLw) {
+        println("  [ERROR] 轻量化校验失败且启用 --strict-lw，中止打包（避免发布缺库的包）。")
+        return false
+    }
     return true
 }
 
 main(args: Array<String>): Unit {
     println("========================================")
-    println("AgentSkills Runtime Package Script")
+    println("AgentSkills-runtime Package Script")
     println("========================================")
     println("")
     
@@ -556,8 +637,23 @@ main(args: Array<String>): Unit {
     println("[INFO] Project root: ${rootPath}")
     
     let version = getVersionFromCjpm()
-    let platform = if (args.size > 0) { args[0] } else { getCurrentPlatform() }
     let buildDate = DateTime.now().toString()
+    // 参数解析：第一个非 -- 开头的参数作为平台名，--strict-lw 作为轻量化严格开关。
+    // （旧实现直接取 args[0]，会把 --strict-lw 误当成平台名。）
+    var platform = getCurrentPlatform()
+    var platformPicked = false
+    // 轻量化严格模式：校验发现未登记 DLL 时中止打包（默认仅告警，避免误伤既有发布流程）
+    var strictLw = false
+    for (a in args) {
+        if (a == "--strict-lw") {
+            strictLw = true
+            continue
+        }
+        if (!platformPicked && !a.startsWith("--")) {
+            platform = a
+            platformPicked = true
+        }
+    }
     
     let targetDir = Path("${rootPath}/target/release")
     let releaseDir = Path("${rootPath}/release")
@@ -1350,6 +1446,19 @@ Then copy the certificates to this directory:
         println("  [INFO] No plugin artifacts (magic/plugins/ not found, L1 plugin code is statically linked)")
     }
 
+    // ===== 发布技能白名单（release-skills.json）解析 =====
+    // PS-LRT-01 / PS-T029 早期直接全量遍历 skills/，会把 github/sheets 等非白名单技能也复制进
+    // 发布包 bin/skills/。这里解析白名单，供下方两步同源过滤，使白名单成为技能随包发布的唯一
+    // 真相源（与后段 runSkillCopyStep / PS-SKILLS 一致）。
+    let releaseSkillsCfg = Path("${rootPath}/skills/release-skills.json")
+    let allowedSkillSet = HashSet<String>()
+    if (exists(releaseSkillsCfg)) {
+        let (allowedSkills, _, _) = parseReleaseSkillsJson(String.fromUtf8(File.readFrom(releaseSkillsCfg)))
+        for (s in allowedSkills) {
+            allowedSkillSet.add(s)
+        }
+    }
+
     // ===== PS-LRT-01: 技能随包资源打包（skills/* -> bin/skills/{name}/，融合机制权威目录）=====
     println("")
     println("[STEP] Packaging skill assets into bin/skills/ (fusion layout)...")
@@ -1365,7 +1474,9 @@ Then copy the certificates to this directory:
                 if (dirNorm != skillsRootNorm && exists("${dir}/plugin.yaml")) {
                     let parts = dirNorm.split("/")
                     let lastName = parts[parts.size - 1]
-                    if (!lastName.isEmpty() && !pluginNames.contains(lastName)) {
+                    // 仅纳入白名单技能：github/sheets 等非白名单技能不应随包发布
+                    if (!lastName.isEmpty() && !pluginNames.contains(lastName)
+                        && (allowedSkillSet.isEmpty() || allowedSkillSet.contains(lastName))) {
                         pluginNames.add(lastName)
                     }
                 }
@@ -1443,9 +1554,9 @@ Then copy the certificates to this directory:
                 let pluginDirNorm = pluginDir.replace("\\", "/")
                 let parts = pluginDirNorm.split("/")
                 let pluginName = parts[parts.size - 1]
-                // 查找 skill_{name}.exe 可执行文件
+                // 查找 skill_{name}.exe 可执行文件；仅白名单技能随包（github/sheets 等排除）
                 let pluginExeDir = Path("${pluginDir}/target/release/bin")
-                if (exists(pluginExeDir)) {
+                if (exists(pluginExeDir) && (allowedSkillSet.isEmpty() || allowedSkillSet.contains(pluginName))) {
                     Directory.walk(pluginExeDir.toString()) { exeInfo =>
                         if (!exeInfo.isDirectory()) {
                             let exeName = exeInfo.path.fileName
@@ -1479,7 +1590,7 @@ Then copy the certificates to this directory:
     }
 
     // ===== PS-SKILLS: 按白名单打包技能（置于 L3 步骤之后、清理/校验之前）=====
-    if (!runSkillCopyStep(rootPath)) {
+    if (!runSkillCopyStep(rootPath, strictLw)) {
         return
     }
 
@@ -1783,4 +1894,323 @@ Then copy the certificates to this directory:
     println("  - SSL certificates are private, NEVER share or commit them")
     println("  - Always use environment variables or secure storage for production")
     println("========================================")
+}
+
+// ========================================================================
+// 轻量化方案 REQ-LW-005 辅助函数
+// ========================================================================
+
+/// 极简 plugin.yaml uniqueDeps 行级解析（与 pluginuninstall.readUniqueDepsFromPluginYaml 同风格）
+/// 支持两种格式：
+///   uniqueDeps: [dep1, dep2]            ← 行内列表
+///   uniqueDeps:                         ← 多行列表
+///     - dep1
+///     - dep2
+func readUniqueDepsFromPluginYamlSimple(content: String): ArrayList<String> {
+    let result = ArrayList<String>()
+    let lines = content.split("\n")
+    let n = lines.size
+    var i: Int64 = 0
+    while (i < n) {
+        let trimmed = lines[i].trimAscii()
+        let uKey = "uniqueDeps:"
+        if (trimmed.startsWith(uKey)) {
+            let afterKey = trimmed[uKey.size..trimmed.size].toString().trimAscii()
+            if (afterKey.isEmpty() || afterKey == "[]") { return result }
+            // 行内列表
+            if (afterKey.startsWith("[")) {
+                let endBracketOpt = afterKey.indexOf("]")
+                if (!endBracketOpt.isNone()) {
+                    let inner = afterKey[1..endBracketOpt.getOrThrow()].toString()
+                    let items = parseCommaListSimple(inner)
+                    for (item in items) { result.add(item) }
+                    return result
+                }
+            }
+            // 多行列表
+            var j = i + 1
+            while (j < n) {
+                let nextTrimmed = lines[j].trimAscii()
+                if (nextTrimmed.startsWith("- ")) {
+                    let dep = nextTrimmed[2..nextTrimmed.size].toString().trimAscii()
+                    if (!dep.isEmpty()) { result.add(dep) }
+                    j += 1
+                } else {
+                    break
+                }
+            }
+            return result
+        }
+        i += 1
+    }
+    return result
+}
+
+/// 逗号分隔列表解析（简单版，去引号 + trim）
+func parseCommaListSimple(s: String): ArrayList<String> {
+    let result = ArrayList<String>()
+    let parts = s.split(",")
+    for (part in parts) {
+        let t = part.trimAscii()
+        if (t.isEmpty()) { continue }
+        let inner = if (t.startsWith("\"") && t.endsWith("\"") && t.size >= 2) { t[1..(t.size - 1)].toString() }
+                    else if (t.startsWith("'") && t.endsWith("'") && t.size >= 2) { t[1..(t.size - 1)].toString() }
+                    else { t }
+        if (!inner.isEmpty()) { result.add(inner) }
+    }
+    return result
+}
+
+/// 跨平台 DLL 文件名归一化（与 LightweightDepHelper.resolveDepDllName 同逻辑）
+func resolveDllNameForOs(depName: String, os: String): String {
+    let suffix: String = match (os) {
+        case "windows" => "dll"
+        case "macos" => "dylib"
+        case _ => "so"
+    }
+    return "lib${depName}.${suffix}"
+}
+
+/// 推断当前 OS 类型
+func getOsName(): String {
+    let osValue = getVariable("OS")
+    let os = match (osValue) {
+        case Some(v) => v
+        case None => ""
+    }
+    if (os.contains("Windows")) { return "windows" }
+    let unameValue = getVariable("UNAME")
+    let uname = match (unameValue) {
+        case Some(v) => v
+        case None => ""
+    }
+    if (uname.contains("Darwin")) { return "macos" }
+    return "linux"
+}
+
+// ========================================================================
+// 轻量化方案：独有依赖处理（REQ-LW-005 / REQ-LW-007）+ 瘦身校验（REQ-LW-008）
+// ========================================================================
+
+/// 单个技能的独有依赖处理，返回实际随包的 DLL 文件名集合。
+///
+/// 处理顺序（声明优先，自动识别兜底）：
+///   ① plugin.yaml 声明了 uniqueDeps 且宿主 bin/ 已有 → 不随包（[LW-OK]）
+///   ② plugin.yaml 声明了 uniqueDeps 但宿主 bin/ 没有 → 从 libs/ 或插件自身构建目录取
+///   ③ 未声明但构建产物里有宿主 bin/ 没有的 DLL → 自动随包（[LW-AUTO]），防止瘦身缺库
+func handleUniqueDepsForSkill(name: String, srcDir: String, hostBin: String,
+                              binSkills: String, rootSkills: String,
+                              rootPath: String, os: String): HashSet<String> {
+    let shipped = HashSet<String>()
+    // 宿主运行时会提供的 DLL 文件名集合（判定"宿主依赖"的基准）。
+    // 注意：本步骤（PS-SKILLS）早于 PS-T029 的 cordis-cj DLL 复制，若只看 bin/ 会把
+    // cordis 系依赖误判为"独有依赖"而重新随包。故此处把 target/release/<dep> 下
+    // 迟早会进 bin/ 的 DLL 一并计入（见 collectHostProvidedDlls）。
+    let hostDlls = collectHostProvidedDlls(hostBin, rootPath)
+    // 插件自身构建产物里的 DLL（未被规则 1.5 复制，但仍留在开发目录）
+    let buildDlls = collectDllNamesInDir("${srcDir}/target/release/bin")
+
+    // ① ② 显式声明路径
+    let yamlPath = "${srcDir}/plugin.yaml"
+    let declared = if (exists(Path(yamlPath))) {
+        readUniqueDepsFromPluginYamlSimple(String.fromUtf8(File.readFrom(Path(yamlPath))))
+    } else {
+        ArrayList<String>()
+    }
+    let declaredDlls = HashSet<String>()
+    if (declared.size > 0) {
+        println("  [LW-DEP] ${name}: plugin.yaml 声明 ${declared.size.toString()} 个独有依赖")
+    }
+    for (depName in declared) {
+        let dllName = resolveDllNameForOs(depName, os)
+        declaredDlls.add(dllName)
+        if (hostDlls.contains(dllName)) {
+            println("    [LW-OK] ${depName} (${dllName}) 宿主 bin/ 已有，无需随包")
+            continue
+        }
+        let srcPath = findUniqueDepSource(rootPath, depName, dllName, srcDir)
+        if (srcPath.isEmpty()) {
+            println("    [LW-MISS] ${depName} (${dllName}) 在 libs/ 与插件构建目录均未找到，请人工确认")
+            continue
+        }
+        if (shipDllToPluginRelease(binSkills, rootSkills, name, dllName, srcPath)) {
+            shipped.add(dllName)
+            println("    [LW-COPY] ${depName} (${dllName}) 已随包 <- ${srcPath}")
+        }
+    }
+
+    // ③ 自动识别兜底：未声明的独有依赖同样必须随包
+    var autoCount: Int64 = 0
+    for (dllName in buildDlls) {
+        if (hostDlls.contains(dllName)) { continue }      // 宿主依赖，正常排除
+        if (declaredDlls.contains(dllName)) { continue }  // 已在显式声明路径处理
+        let srcPath = "${srcDir}/target/release/bin/${dllName}"
+        if (shipDllToPluginRelease(binSkills, rootSkills, name, dllName, srcPath)) {
+            shipped.add(dllName)
+            autoCount = autoCount + 1
+            println("    [LW-AUTO] ${dllName} 未在 plugin.yaml 声明，已自动随包（建议补登 uniqueDeps）")
+        }
+    }
+    if (autoCount > 0) {
+        println("    [LW-HINT] ${name}: ${autoCount.toString()} 个独有依赖未声明，请把对应包名补进 plugin.yaml 的 uniqueDeps")
+    }
+    return shipped
+}
+
+/// 收集"宿主最终会提供"的 DLL 文件名集合：
+///   ① target/release/bin 下现有 DLL（magic / json4cj / commonmark 等已复制项）；
+///   ② target/release/<dep>/ 下的 DLL（PS-T029 等后续步骤会把它们复制进 bin/）。
+/// 跳过 bin/ 与 skills/（skills/ 是插件自身产物，不能算宿主依赖）。
+/// 这样可避免 PS-SKILLS 早于 PS-T029 执行时，把 cordis 系依赖误判为独有依赖。
+func collectHostProvidedDlls(hostBin: String, rootPath: String): HashSet<String> {
+    let result = collectDllNamesInDir(hostBin)
+    let releaseRoot = "${rootPath}/target/release"
+    if (!exists(Path(releaseRoot))) { return result }
+    try {
+        for (info in Directory.readFrom(releaseRoot)) {
+            if (!info.isDirectory()) { continue }
+            let dn = info.path.fileName
+            if (dn == "bin" || dn == "skills") { continue }
+            let sub = collectDllNamesInDir(info.path.toString())
+            for (n in sub) {
+                result.add(n)
+            }
+        }
+    } catch (_: Exception) {}
+    return result
+}
+
+/// 收集目录下（非递归）动态库文件名。目录不存在时返回空集合。
+func collectDllNamesInDir(dir: String): HashSet<String> {
+    let result = HashSet<String>()
+    if (!exists(Path(dir))) { return result }
+    try {
+        for (info in Directory.readFrom(dir)) {
+            if (info.isDirectory()) { continue }
+            let fn = info.path.fileName
+            let lower = fn.toAsciiLower()
+            if (lower.endsWith(".dll") || lower.endsWith(".so") || lower.endsWith(".dylib")) {
+                result.add(fn)
+            }
+        }
+    } catch (_: Exception) {
+        return result
+    }
+    return result
+}
+
+/// 查找独有依赖源文件：优先 libs/{dep}（含 organization 后缀目录），再回落插件自身构建目录。
+func findUniqueDepSource(rootPath: String, depName: String, dllName: String, srcDir: String): String {
+    let libsDir = "${rootPath}/libs"
+    if (exists(Path(libsDir))) {
+        try {
+            for (info in Directory.readFrom(libsDir)) {
+                if (!info.isDirectory()) { continue }
+                let dn = info.path.fileName
+                if (dn == depName || dn.startsWith(depName + "@")) {
+                    let libRoot = info.path.toString()
+                    let cand1 = "${libRoot}/target/release/bin/${dllName}"
+                    if (exists(Path(cand1))) { return cand1 }
+                    let cand2 = "${libRoot}/target/release/${dllName}"
+                    if (exists(Path(cand2))) { return cand2 }
+                }
+            }
+        } catch (_: Exception) {}
+    }
+    let ownBuild = "${srcDir}/target/release/bin/${dllName}"
+    if (exists(Path(ownBuild))) { return ownBuild }
+    return ""
+}
+
+/// 把独有依赖 DLL 复制进插件发布目录（bin/skills 与 skills 各一份）。
+func shipDllToPluginRelease(binSkills: String, rootSkills: String, name: String,
+                            dllName: String, srcPath: String): Bool {
+    let destBin = "${binSkills}/${name}/target/release/bin"
+    let destRoot = "${rootSkills}/${name}/target/release/bin"
+    try {
+        if (!exists(Path(destBin))) {
+            Directory.create(Path(destBin), recursive: true)
+        }
+        if (!exists(Path(destRoot))) {
+            Directory.create(Path(destRoot), recursive: true)
+        }
+        let bytes = File.readFrom(Path(srcPath))
+        File.writeTo(Path("${destBin}/${dllName}"), bytes)
+        File.writeTo(Path("${destRoot}/${dllName}"), bytes)
+        return true
+    } catch (e: Exception) {
+        println("    [LW-ERR] ${dllName} 随包复制失败: ${e.message}")
+        return false
+    }
+}
+
+/// 轻量化校验（REQ-LW-008）：独立复查每个技能的二进制目录，
+/// 只允许 exe 与已登记随包的独有依赖 DLL 存在，其它 DLL 视为异常。
+func runLightweightVerifyStep(binSkills: String, skillNames: ArrayList<String>,
+                              shippedDeps: HashMap<String, HashSet<String>>): Bool {
+    println("")
+    println("[STEP] Lightweight verify (REQ-LW-008)...")
+    var ok = true
+    var exeTotal: Int64 = 0
+    var shippedTotal: Int64 = 0
+    var unexpectedTotal: Int64 = 0
+    var binaryBytes: Int64 = 0
+    for (name in skillNames) {
+        let pluginBin = "${binSkills}/${name}/target/release/bin"
+        if (!exists(Path(pluginBin))) { continue }
+        let expected = match (shippedDeps.get(name)) {
+            case Some(s) => s
+            case None => HashSet<String>()
+        }
+        var exeCount: Int64 = 0
+        var shippedCount: Int64 = 0
+        var bytes: Int64 = 0
+        var unexpected = ArrayList<String>()
+        try {
+            for (info in Directory.readFrom(pluginBin)) {
+                if (info.isDirectory()) { continue }
+                let fn = info.path.fileName
+                let lower = fn.toAsciiLower()
+                if (lower.endsWith(".dll") || lower.endsWith(".so") || lower.endsWith(".dylib")) {
+                    if (expected.contains(fn)) {
+                        shippedCount = shippedCount + 1
+                        bytes = bytes + info.size
+                    } else {
+                        unexpected.add(fn)
+                    }
+                } else if (lower.endsWith(".exe")) {
+                    exeCount = exeCount + 1
+                    bytes = bytes + info.size
+                }
+            }
+        } catch (e: Exception) {
+            println("  [LW-VERIFY] ${name}: 读取失败 ${e.message}")
+            ok = false
+            continue
+        }
+        exeTotal = exeTotal + exeCount
+        shippedTotal = shippedTotal + shippedCount
+        binaryBytes = binaryBytes + bytes
+        let tag = if (exeCount > 0) { "L3" } else { "资产" }
+        println("  [LW-VERIFY] ${name} (${tag}): exe=${exeCount.toString()} 随包独有DLL=${shippedCount.toString()} 体积=${formatBytes(bytes)}")
+        if (unexpected.size > 0) {
+            ok = false
+            unexpectedTotal = unexpectedTotal + unexpected.size
+            println("    [LW-VERIFY-FAIL] 出现未登记的 DLL（瘦身被绕过）: ${unexpected}")
+        }
+    }
+    println("  [LW-VERIFY] 汇总: 插件二进制 ${exeTotal.toString()} 个, 随包独有DLL ${shippedTotal.toString()} 个, 二进制总体积 ${formatBytes(binaryBytes)}")
+    if (ok) {
+        println("  [LW-VERIFY] 结果: PASSED（技能二进制目录下无未登记 DLL）")
+    } else {
+        println("  [LW-VERIFY] 结果: FAILED（未登记 DLL ${unexpectedTotal.toString()} 个，需人工确认，加 --strict-lw 可中止打包）")
+    }
+    return ok
+}
+
+/// 字节数转可读文本（MB / KB / B）。
+func formatBytes(bytes: Int64): String {
+    if (bytes >= 1024 * 1024) { return "${(bytes / 1024 / 1024).toString()} MB" }
+    if (bytes >= 1024) { return "${(bytes / 1024).toString()} KB" }
+    return "${bytes.toString()} B"
 }

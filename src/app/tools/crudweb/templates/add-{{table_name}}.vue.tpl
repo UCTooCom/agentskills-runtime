@@ -1,5 +1,5 @@
 <script lang="ts" setup>
-import { registerPageTool } from '@opentiny/next-sdk'
+import { registerPageTool } from '@/mcp-servers/registerPageTool'
 import {
   Notify,
   Button as TinyButton,
@@ -231,5 +231,26 @@ onUnmounted(() => cleanupPageTool?.())
 }
 .recycle-bin-switch {
   margin-right: 10px;
+}
+
+/*
+ * 表单标签换行兜底。
+ *
+ * TinyForm 主题样式 `.tiny-form-item__label` 默认带
+ * `overflow:hidden; white-space:nowrap; text-overflow:ellipsis`，
+ * 配合固定的 `label-width="120px"`，超长字段名（如「配置项名称说明」）
+ * 会被压成一行省略号，用户看不到完整标签。
+ *
+ * 这里放开 white-space 并把固定高度改为自适应，
+ * 让标签在 120px 宽度内正常折行显示完整。
+ */
+:deep(.tiny-form-item__label) {
+  white-space: normal;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+  height: auto;
+  line-height: 1.4;
+  padding-top: 4px;
+  padding-bottom: 4px;
 }
 </style>

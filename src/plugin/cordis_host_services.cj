@@ -229,15 +229,207 @@ public class CordisHostServices {
                     // p 可能是 InvokeParams { service, method, args: [...] } 格式
                     // 也可能是直接的查询参数 { operation, table, ... } 格式
                     let actualParams = this.unwrapInvokeParams(p)
-                    LogUtils.info("[CordisHostServices][host.db] actualParams=${actualParams.stringify()}")
+                    LogUtils.info("[CordisHostServices][host.db] actualParams=${this.summarizeDbParams(actualParams)}")
                     let result = this.executeDbOperation(pluginId, actualParams)
-                    LogUtils.info("[CordisHostServices][host.db] result=${match (result) { case Some(v) => v.stringify(); case None => "None" }}")
+                    LogUtils.info("[CordisHostServices][host.db] result=${this.summarizeDbResult(result)}")
                     result
                 case None =>
                     LogUtils.error("[CordisHostServices][host.db] plugin '${pluginId}' missing params")
                     this.dbError("missing params")
             }
         }
+    }
+
+    // ── host.db 日志摘要（P0-1 · 2026-11-29 OOM 修复）───────────────
+    //
+    // 事故背景：host.db handler 原先对**请求参数与查询结果**直接 `stringify()` 全量入日志。
+    // 长程任务插件一次「按 agent_id 查最近检查点」的查询会带回 25 行、平均约 1 MB/行的
+    // 正文（实测合计 24.7 MB）；`stringify()` 要先把这 25 行拼成整串 JSON 文本，
+    // 瞬时占用数百 MB，把宿主进程打到 OutOfMemoryError，并连带把「插件→宿主 RPC」
+    // 拖到超时（host.db Request timeout），最终表现为 LRT 首回合卡死。
+    //
+    // 修复口径：日志要回答的是「查了哪张表、什么条件、返回了多少行」，
+    // 正文与 payload 一律不进日志，只保留条件摘要与规模计数。
+    // 返回给插件的**结果本身不变**（插件仍拿到完整行数据），本轮只改日志。
+    //
+    // 附带口径修正：请求参数摘要**不落 userId**——身份标识只用于隔离键推导，
+    // 写进日志等于凭空多出一处身份泄漏面。
+
+    /// host.db 请求参数摘要：只报条件与规模，不报正文
+    private func summarizeDbParams(params: JsonValue): String {
+        let fields = this.extractFields(params)
+        let sb = StringBuilder()
+        sb.append("op=")
+        sb.append(this.stringField(fields, "operation"))
+        let subOp = this.stringField(fields, "subOp")
+        if (!subOp.isEmpty()) {
+            sb.append("/")
+            sb.append(subOp)
+        }
+        sb.append(", table=")
+        sb.append(this.stringField(fields, "table"))
+        sb.append(", where=")
+        sb.append(this.stringField(fields, "where"))
+        let orderBy = this.stringField(fields, "orderBy")
+        if (!orderBy.isEmpty()) {
+            sb.append(", orderBy=")
+            sb.append(orderBy)
+        }
+        let limitText = match (this.extractInt(fields, "limit")) {
+            case Some(l) => l.toString()
+            case None => ""
+        }
+        if (!limitText.isEmpty()) {
+            sb.append(", limit=")
+            sb.append(limitText)
+        }
+        let offsetText = match (this.extractInt(fields, "offset")) {
+            case Some(o) => o.toString()
+            case None => ""
+        }
+        if (!offsetText.isEmpty()) {
+            sb.append(", offset=")
+            sb.append(offsetText)
+        }
+        sb.append(", bindParams=")
+        sb.append(this.arrayFieldSize(fields, "params").toString())
+        sb.append(", dataKeys=")
+        sb.append(this.mapFieldSize(fields, "data").toString())
+        sb.toString()
+    }
+
+    /// host.db 结果摘要：只报「返回了多少行 / 影响了多少行 / 计了多少条」
+    private func summarizeDbResult(result: ?JsonValue): String {
+        match (result) {
+            case Some(v) => return this.summarizeJsonValue(v)
+            case None => return "None"
+        }
+    }
+
+    /// JsonValue 摘要：Map/Array 报规模，String 截断，其余报值
+    private func summarizeJsonValue(v: JsonValue): String {
+        match (v) {
+            case JsonValue.Map(m) => return this.summarizeJsonMap(m)
+            case JsonValue.Array(arr) => return "array(size=" + arr.size.toString() + ")"
+            case JsonValue.String(s) => return this.truncateForLog(s, 120)
+            case JsonValue.Number(n) => return Int64(n).toString()
+            case JsonValue.Boolean(b) => return b.toString()
+            case JsonValue.Null => return "null"
+        }
+    }
+
+    /// 结果 Map 摘要：rows 只报行数，affected/count 报数值，error 报截断文本
+    private func summarizeJsonMap(fields: HashMap<String, JsonValue>): String {
+        let rowsText = match (fields.get("rows")) {
+            case Some(JsonValue.Array(arr)) => "rows=" + arr.size.toString()
+            case _ => ""
+        }
+        if (!rowsText.isEmpty()) {
+            return rowsText
+        }
+        let affectedText = match (fields.get("affected")) {
+            case Some(JsonValue.Number(n)) => "affected=" + Int64(n).toString()
+            case _ => ""
+        }
+        if (!affectedText.isEmpty()) {
+            return affectedText
+        }
+        let countText = match (fields.get("count")) {
+            case Some(JsonValue.Number(n)) => "count=" + Int64(n).toString()
+            case _ => ""
+        }
+        if (!countText.isEmpty()) {
+            return countText
+        }
+        let errorText = match (fields.get("error")) {
+            case Some(JsonValue.String(s)) => "error=" + this.truncateForLog(s, 200)
+            case _ => ""
+        }
+        if (!errorText.isEmpty()) {
+            return errorText
+        }
+        return "keys=" + fields.size.toString()
+    }
+
+    /// host.db_schema_lookup 请求参数摘要（表名 + 采样条数）
+    private func summarizeSchemaParams(params: JsonValue): String {
+        let fields = this.extractFields(params)
+        let sb = StringBuilder()
+        sb.append("table=")
+        sb.append(this.stringField(fields, "table"))
+        let sampleLimit = match (this.extractInt(fields, "sampleLimit")) {
+            case Some(l) => l.toString()
+            case None => ""
+        }
+        sb.append(", sampleLimit=")
+        sb.append(sampleLimit)
+        sb.toString()
+    }
+
+    /// host.db_schema_lookup 结果摘要（列数 / 幂等键数 / 示例行数，不含列定义正文）
+    private func summarizeSchemaResult(result: ?JsonValue): String {
+        match (result) {
+            case Some(JsonValue.Map(m)) => return this.summarizeSchemaMap(m)
+            case Some(_) => return "shape=unexpected"
+            case None => return "None"
+        }
+    }
+
+    /// host.db_schema_lookup 结果 Map 摘要
+    private func summarizeSchemaMap(fields: HashMap<String, JsonValue>): String {
+        let sb = StringBuilder()
+        sb.append("table=")
+        sb.append(this.stringField(fields, "table"))
+        sb.append(", columns=")
+        sb.append(this.arrayFieldSize(fields, "columns").toString())
+        sb.append(", idempotency_keys=")
+        sb.append(this.arrayFieldSize(fields, "idempotency_keys").toString())
+        sb.append(", sample_rows=")
+        sb.append(this.arrayFieldSize(fields, "sample_rows").toString())
+        sb.toString()
+    }
+
+    /// 取字段映射中的字符串值（缺失或非字符串返回空串）
+    private func stringField(fields: HashMap<String, JsonValue>, key: String): String {
+        match (fields.get(key)) {
+            case Some(JsonValue.String(s)) => s
+            case _ => ""
+        }
+    }
+
+    /// 取字段映射中数组字段的规模（缺失或非数组返回 0）
+    private func arrayFieldSize(fields: HashMap<String, JsonValue>, key: String): Int64 {
+        match (fields.get(key)) {
+            case Some(JsonValue.Array(arr)) => arr.size
+            case _ => 0
+        }
+    }
+
+    /// 取字段映射中对象字段的键数（缺失或非对象返回 0）
+    private func mapFieldSize(fields: HashMap<String, JsonValue>, key: String): Int64 {
+        match (fields.get(key)) {
+            case Some(JsonValue.Map(m)) => m.size
+            case _ => 0
+        }
+    }
+
+    /// 日志文本截断（按 Rune 而非字节切断，避免中文被切成乱码）
+    ///
+    /// 规范依据：仓颉 String 是 UTF-8，`text[0..n]` 按字节切片会把中文截成非法序列，
+    /// 必须先 `toRuneArray()` 再按 Rune 重建（同 char_delta_splitter.cj 的做法）。
+    private func truncateForLog(text: String, maxRunes: Int64): String {
+        let runes = text.toRuneArray()
+        let count = Int64(runes.size)
+        if (count <= maxRunes) {
+            return text
+        }
+        var runeSlice = Array<Rune>(maxRunes, repeat: r'\0')
+        var i: Int64 = 0
+        while (i < maxRunes) {
+            runeSlice[i] = runes[i]
+            i++
+        }
+        return String(runeSlice) + "...(truncated " + (count - maxRunes).toString() + " runes)"
     }
 
     // ── host.db_schema_lookup handler ───────────────────────────────
@@ -272,9 +464,9 @@ public class CordisHostServices {
             match (req.params) {
                 case Some(p) =>
                     let actualParams = this.unwrapInvokeParams(p)
-                    LogUtils.info("[CordisHostServices][host.db_schema_lookup] actualParams=${actualParams.stringify()}")
+                    LogUtils.info("[CordisHostServices][host.db_schema_lookup] actualParams=${this.summarizeSchemaParams(actualParams)}")
                     let result = this.executeSchemaLookup(pluginId, actualParams)
-                    LogUtils.info("[CordisHostServices][host.db_schema_lookup] result=${match (result) { case Some(v) => v.stringify(); case None => "None" }}")
+                    LogUtils.info("[CordisHostServices][host.db_schema_lookup] result=${this.summarizeSchemaResult(result)}")
                     result
                 case None =>
                     LogUtils.error("[CordisHostServices][host.db_schema_lookup] plugin '${pluginId}' missing params")
@@ -1328,6 +1520,18 @@ public class CordisHostServices {
 
     /// 将 Any 类型值转换为 JsonValue
     /// 按常见数据库类型分派，未知类型降级为 null
+    ///
+    /// ## 为什么必须处理 `Option<T>` 形态（2026-12-03）
+    ///
+    /// f_orm 上游 commit `9e3dc502` 让 `toMap()` 按 `ColumnInfo.nullable` 选访问器：
+    /// 可空列走 `getOrNull<T>()`。
+    /// 而 **PostgreSQL 协议不携带列级 NOT NULL 约束**（`RowDescription` 没有这一项），
+    /// 故我们的驱动对所有列一律上报 `nullable = true`（见 `libs/pgsql-driver/src/value.cj`）。
+    /// ⇒ map 里的值**一律是 `Option<T>`**，不再是裸 `Int32`。
+    ///
+    /// 若不解包，`Option<Int64>` 会落到兜底分支被静默降级成 `JsonValue.Null`
+    /// —— 数据无声丢失，调用方看不出来。故这里逐个类型解包后再走既有分派。
+    /// SQL NULL（`None`）显式落 `JsonValue.Null`。
     private func anyToJsonValue(val: Any): JsonValue {
         match (val) {
             // 字符串
@@ -1348,6 +1552,63 @@ public class CordisHostServices {
             case dt: DateTime => JsonValue.String(dt.toString())
             // Duration → 字符串
             case dur: Duration => JsonValue.String(dur.toString())
+            // ---- Option<T> 形态（f_orm 上游修复后的常态）----
+            // 解包后走上面的分派；None（SQL NULL）显式落 JsonValue.Null，不静默丢弃。
+            case o: Option<String> =>
+                match (o) {
+                    case Some(s) => JsonValue.String(s)
+                    case None => JsonValue.Null
+                }
+            case o: Option<Int64> =>
+                match (o) {
+                    case Some(n) => JsonValue.Number(Float64(n))
+                    case None => JsonValue.Null
+                }
+            case o: Option<Int32> =>
+                match (o) {
+                    case Some(n) => JsonValue.Number(Float64(n))
+                    case None => JsonValue.Null
+                }
+            case o: Option<Int16> =>
+                match (o) {
+                    case Some(n) => JsonValue.Number(Float64(n))
+                    case None => JsonValue.Null
+                }
+            case o: Option<UInt8> =>
+                match (o) {
+                    case Some(n) => JsonValue.Number(Float64(n))
+                    case None => JsonValue.Null
+                }
+            case o: Option<Float64> =>
+                match (o) {
+                    case Some(n) => JsonValue.Number(n)
+                    case None => JsonValue.Null
+                }
+            case o: Option<Float32> =>
+                match (o) {
+                    case Some(n) => JsonValue.Number(Float64(n))
+                    case None => JsonValue.Null
+                }
+            case o: Option<Bool> =>
+                match (o) {
+                    case Some(b) => JsonValue.Boolean(b)
+                    case None => JsonValue.Null
+                }
+            case o: Option<Decimal> =>
+                match (o) {
+                    case Some(d) => JsonValue.String(d.toString())
+                    case None => JsonValue.Null
+                }
+            case o: Option<DateTime> =>
+                match (o) {
+                    case Some(dt) => JsonValue.String(dt.toString())
+                    case None => JsonValue.Null
+                }
+            case o: Option<Duration> =>
+                match (o) {
+                    case Some(dur) => JsonValue.String(dur.toString())
+                    case None => JsonValue.Null
+                }
             // 其他未知类型 → null
             case _ => JsonValue.Null
         }

@@ -1,0 +1,12 @@
+[
+  {"query": "有个新功能要加，你先给我出 spec 和设计方案，我确认后再动代码", "should_trigger": true},
+  {"query": "按规范驱动开发把这个模块重做一遍，六步走完", "should_trigger": true},
+  {"query": "接着上次那个 SDD 工程，直接开始编码阶段，tasks.md 已经确认了", "should_trigger": true},
+  {"query": "这个项目太大了，帮我拆成几个子系统，每个都单独出文档和验收", "should_trigger": true},
+  {"query": "SDD 先跳过研究步，直接从需求规格开始", "should_trigger": true},
+  {"query": "把这个 TypeScript 函数改成 async 并补个单测", "should_trigger": false},
+  {"query": "解释一下这个文件里的依赖注入是怎么工作的", "should_trigger": false},
+  {"query": "帮我 review 这段代码有没有空指针风险", "should_trigger": false},
+  {"query": "把 README 里的错别字改一下", "should_trigger": false},
+  {"query": "查一下这个接口线上为什么返回 500", "should_trigger": false}
+]

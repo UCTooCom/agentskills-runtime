@@ -5,7 +5,7 @@
 
 ## 概述
 
-`magic.app` 是AgentSkills Runtime的核心应用服务器模块,提供完整的HTTP/HTTPS服务能力,包括路由、中间件、认证、数据库连接等功能。
+`magic.app` 是AgentSkills-runtime的核心应用服务器模块,提供完整的HTTP/HTTPS服务能力,包括路由、中间件、认证、数据库连接等功能。
 
 ## 核心组件
 

@@ -17,7 +17,7 @@ import magic.app.models.uctoo.LlmChannelPO
 import magic.app.services.uctoo.LlmChannelService
 import std.collection.{HashMap, Map, ArrayList}
 import std.convert
-import stdx.encoding.json.{JsonValue, JsonObject, JsonString, JsonInt, JsonFloat, JsonBool, JsonArray}
+import stdx.encoding.json.{JsonValue, JsonObject, JsonString, JsonInt, JsonFloat, JsonBool, JsonArray, JsonNull}
 import magic.app.core.PermissionLevel
 import magic.app.utils.PermissionUtils
 import magic.log.LogUtils
@@ -852,6 +852,14 @@ public class LlmChannelController {
                 item.add("is_default", JsonBool(po.isDefault))
                 item.add("api_key_set", JsonBool(!po.apiKey.getOrDefault({ => "" }).isEmpty()))
                 item.add("status", JsonString(po.status))
+                // UMI 同构字段：health / probe_at 原字段出口，前端据此判状态灯并展示最近探测结果。
+                // 不含 base_url / secret_ref / api_key / config 等连接与密钥类管理字段。
+                item.add("health", JsonString(po.health))
+                if (let Some(probeAtValue) <- po.probeAt) {
+                    item.add("probe_at", JsonString(probeAtValue.toString()))
+                } else {
+                    item.add("probe_at", JsonNull())
+                }
                 if (po.isDefault) {
                     defaultCode = po.code
                 }

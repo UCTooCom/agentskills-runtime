@@ -1,0 +1,5 @@
+{
+  "version": "1.0.0",
+  "description": "SDD 技能级配置。由宿主 SddStageAssets 读取；不放进 runtime 级 .env。",
+  "directDocStages": true
+}

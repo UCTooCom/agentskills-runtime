@@ -7,7 +7,7 @@ import std.collection.{ArrayList, HashMap}
 import std.sync.Mutex
 import std.core.Duration
 import std.time.MonoTime
-import std.env.{getWorkingDirectory, getVariable}
+import std.env.{getWorkingDirectory, getVariable, setVariable}
 import std.fs.{File, Path, OpenMode, exists}
 import magic.log.LogUtils
 import f_base.Result
@@ -56,6 +56,9 @@ public class CordisHostManager {
     /// 宿主侧服务代理（host.db/host.log/host.cache）
     private let hostServices: CordisHostServices
 
+    /// 轻量化方案宿主侧助手（宿主 bin 推导 + 独有依赖处理）
+    private let lwHelper: LightweightDepHelper
+
     public init() {
         this.cordisManager = PluginManager({ pluginId, line =>
             LogUtils.info("[cordis][${pluginId}] ${line}")
@@ -65,6 +68,7 @@ public class CordisHostManager {
         })
         this.processEntries = HashMap<String, PluginManifestEntry>()
         this.hostServices = CordisHostServices()
+        this.lwHelper = LightweightDepHelper()
         this.installStatusListener()
         this.installHostServicesHook()
     }
@@ -143,6 +147,22 @@ public class CordisHostManager {
             this.traceAwaitReset()
         }
 
+        // ★ 轻量化方案：L3 进程轨 PATH 前置（design.md §3.2.1 / REQ-LW-001）
+        // cordis launchStdio 内部也会做 PATH 注入（cordis_host L98-151），
+        // 这里提前把宿主进程 PATH 设置好，cordis getVariables() 复制 envMap
+        // 时就能直接拿到已包含宿主 bin 的 PATH，实现双保险。
+        try {
+            let origPath = match (getVariable("PATH")) {
+                case Some(v) => v
+                case None => ""
+            }
+            let newPath = this.lwHelper.buildChildProcessPath(origPath)
+            setVariable("PATH", newPath)
+            LogUtils.info("[CordisHostManager] PATH 已前置宿主 bin (L3 轨 PATH 注入)")
+        } catch (e: Exception) {
+            LogUtils.warn("[CordisHostManager] PATH 前置失败，降级跳过: ${e.message}")
+        }
+
         // 应急开关：CORDIS_SKIP_PROCESS_PLUGINS=sdd（多个用逗号或空格分隔）可让
         // 指定的 process 插件**完全不启动**（在拉起前就跳过，不占端口、不握手）。
         // 用于在不改代码、不删 plugin.yaml 的前提下隔离「某个插件把启动卡住」的问题。
@@ -178,6 +198,13 @@ public class CordisHostManager {
                         continue
                     }
             }
+
+            // ★ 轻量化方案：独有依赖就绪检查 + 自动复制（design.md §3.2.1 / REQ-LW-005）
+            if (!this.prepareLightweightFor(entry, result)) {
+                // prepareLightweightFor 内部已把 entry.name 加到 result.failed
+                continue
+            }
+
             // 构造 cordis PluginEntry 期望状态
             let cordisEntry = this.toCordisEntry(entry)
             desired.add(cordisEntry)
@@ -271,6 +298,38 @@ public class CordisHostManager {
         let cordisEntry = PluginEntry(entry.name, cmd)
         cordisEntry.args = entry.args
         return cordisEntry
+    }
+
+    /**
+     * 轻量化方案：独有依赖就绪检查（design.md §3.2.1 / REQ-LW-005）
+     *
+     * 对每个 process 插件，在 cordis reconcileDesired 之前：
+     *   1. 检查 plugin.yaml uniqueDeps 声明
+     *   2. 有独有依赖 → 调 LightweightDepHelper.ensureUniqueDepsReady() 复制
+     *   3. 复制失败 → 插件标记 failed，跳过启动
+     *
+     * 参数：
+     *   - entry: 当前插件条目
+     *   - result: LoadResult（失败时直接写 result.failed）
+     * 返回：true = 可以继续 cordis reconcile；false = 失败，skip
+     */
+    private func prepareLightweightFor(entry: PluginManifestEntry, result: LoadResult): Bool {
+        match (entry.uniqueDeps) {
+            case None => return true   // 未声明独有依赖 → 跳过（旧版 plugin.yaml 全部兼容）
+            case Some(deps) =>
+                if (deps.size == 0) {
+                    return true       // 显式空列表 → 跳过
+                }
+                try {
+                    this.lwHelper.ensureUniqueDepsReady(deps, entry.name)
+                    LogUtils.info("[CordisHostManager] 独有依赖就绪: ${entry.name} (${deps.size} 个)")
+                    return true
+                } catch (e: Exception) {
+                    LogUtils.error("[CordisHostManager] 独有依赖处理失败 '${entry.name}': ${e.message}")
+                    result.failed.add("${entry.name}(unique deps not ready: ${e.message})")
+                    return false
+                }
+        }
     }
 
     /**

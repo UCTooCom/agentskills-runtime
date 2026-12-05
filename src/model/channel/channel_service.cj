@@ -3,8 +3,9 @@
  */
 package magic.model.channel
 
-import magic.app.dao.uctoo.{LlmChannelDAO, LlmChannelAuditDAO, LlmChannelModelDAO, LlmRouteRuleDAO, ModelPricingDAO}
-import magic.app.models.uctoo.{LlmChannelPO, LlmChannelAuditPO, LlmChannelModelPO, LlmRouteRulePO}
+import magic.app.dao.uctoo.{LlmChannelDAO, LlmChannelAuditDAO, LlmChannelModelDAO, LlmRouteRuleDAO, ModelPricingDAO, LlmChannelHealthDAO}
+import magic.app.models.uctoo.{LlmChannelPO, LlmChannelAuditPO, LlmChannelModelPO, LlmRouteRulePO, LlmChannelHealthPO, LlmChannelSnapshotPO, LlmChannelStampPO}
+import magic.config.{Config as AppConfig}
 import std.time.DateTime
 import std.collection.{HashMap, ArrayList}
 import stdx.encoding.json.{JsonValue, JsonObject, JsonString, JsonNull, JsonArray, JsonInt, JsonBool}
@@ -103,6 +104,48 @@ public class ChannelService {
         } catch (e: Exception) {
             LogUtils.error("ChannelService.listChannels 失败：${e.message}")
             return ArrayList<LlmChannelPO>()
+        }
+    }
+
+    // ==================== T042-H：注册表轻量读取（P0-2 / P1） ====================
+
+    /**
+     * 通道注册表快照行（P0-2）：只读快照需要的 12 列，避开 health / config / scopes 三个 jsonb 大列。
+     *
+     * 与 `listChannels()`（全列，给 catalog / export 用）**并存**，互不影响 ——
+     * catalog 需要 scopes / priority，不能一起瘦身。
+     *
+     * 返回 `Some(list)` = 查询成功（list 可能为空 = 库里没通道）；
+     * 返回 `None` = 查询异常（DB 不可用）。两者必须区分：运行期兜底轮询据此决定
+     * 「库里确实没通道」还是「这次读不到」，前者才谈得上退化，后者一律保持现状。
+     */
+    public func listChannelSnapshotRows(): Option<ArrayList<LlmChannelSnapshotPO>> {
+        try {
+            let daoOpt = ORM.executor() as LlmChannelDAO
+            if (let Some(dao) <- daoOpt) {
+                return Some(dao.findAllModelChannelSnapshotRows())
+            }
+            return None<ArrayList<LlmChannelSnapshotPO>>
+        } catch (e: Exception) {
+            LogUtils.error("ChannelService.listChannelSnapshotRows 失败：${e.message}")
+            return None<ArrayList<LlmChannelSnapshotPO>>
+        }
+    }
+
+    /**
+     * 通道变更探测窄行（P1 第 1 级）：只 code + updated_at。
+     * 语义同 `listChannelSnapshotRows()`：`None` = 查询异常，`Some(list)` = 查询成功。
+     */
+    public func listChannelStampRows(): Option<ArrayList<LlmChannelStampPO>> {
+        try {
+            let daoOpt = ORM.executor() as LlmChannelDAO
+            if (let Some(dao) <- daoOpt) {
+                return Some(dao.findAllModelChannelStampRows())
+            }
+            return None<ArrayList<LlmChannelStampPO>>
+        } catch (e: Exception) {
+            LogUtils.error("ChannelService.listChannelStampRows 失败：${e.message}")
+            return None<ArrayList<LlmChannelStampPO>>
         }
     }
 
@@ -474,6 +517,9 @@ public class ChannelService {
     /**
      * 三枪探测结果写回：能力位 + 健康快照 + 探测时间。
      * 不 bump revision（理由见 LlmChannelDAO.updateChannelProbe）。
+     *
+     * UCTOO V4 五层规范：业务写回经 Service 落到 DAO，不直接拼 SQL；
+     * updated_at 由 DAO 在 UPDATE 时统一维护（与标准 updateLlmChannel 同口径）。
      */
     public func applyProbeResult(code: String, capabilities: String, healthJson: String): Bool {
         try {
@@ -491,6 +537,7 @@ public class ChannelService {
 
     /**
      * 周期探活（T026）写回健康状态：连续失败 -> degraded、恢复 -> enabled。
+     * 与 applyProbeResult 同样经 DAO 写回，updated_at 由 DAO 统一维护。
      */
     public func applyHealthStatus(code: String, status: String): Bool {
         try {
@@ -504,6 +551,251 @@ public class ChannelService {
             LogUtils.error("ChannelService.applyHealthStatus(${code}) 失败：${e.message}")
             return false
         }
+    }
+
+    // ==================== T042：健康状态的统一写回入口 ====================
+
+    /**
+     * 通道健康结果的**统一**写回入口（dynamic-model-channel T042-C / E / G）。
+     *
+     * 【为什么必须统一】探活周期已从 60 秒降到 1 小时（`CHANNEL_PROBE_INTERVAL_SEC`），
+     * 只作低频兜底；健康状态的**主来源**改为事件驱动（设 key / runtime 启动 /
+     * 聊天失败 / 后台任务失败）。两条来源若各写各的判定逻辑，会出现
+     * 「探活说 degraded、事件回写说 enabled」的互相打架 —— 用户界面上的
+     * 状态灯取决于最后一次写入者，不取决于事实。故熔断判定只此一份。
+     *
+     * 【失败计数语义】`failStreak` = **自上次成功以来的累计失败数**，
+     * 且仅在 `failStreakAt` 之后的 `CHANNEL_PROBE_FAIL_WINDOW_SEC` 窗口内有效；
+     * 窗口过期即视为 0。
+     * 为什么不是「连续失败数」：周期降到 1 小时后若仍按连续次数判定，
+     * 摘除一个坏通道要 3 小时；而无期限累计又会让一次偶发失败永久累积。
+     * 窗口化 ⇒ 判定时效与探活周期**解耦**，两者可以独立调。
+     *
+     * @param code 通道 code。不在库里直接跳过 —— **不猜、不误写**。
+     * @param ok 本次调用是否成功
+     * @param detail 失败原文（截断后写入 health.detail）
+     * @param modelId 关联模型；事件驱动场景拿不到时传 None
+     * @param recordHistory 是否写健康历史表；重复失败按节流窗口跳过插行
+     * @param countFailure 失败是否计入熔断计数。**配置缺失（密钥为空 / 缺模型）传 false** ——
+     *   那是「没配」不是「provider 挂了」，不该把通道摘掉（T039-A 口径：
+     *   「写失败 health 快照，但不把 status 改 degraded」）；
+     *   该分支同时把 `failStreak` 归零，避免历史旧值污染后续真实失败的判定。
+     * @return 是否成功写回
+     */
+    public func applyOutcome(
+        code: String,
+        ok: Bool,
+        detail: String,
+        modelId!: Option<String> = None,
+        recordHistory!: Bool = true,
+        countFailure!: Bool = true
+    ): Bool {
+        try {
+            if (code.isEmpty()) {
+                return false
+            }
+            let chOpt = this.getChannelByCode(code)
+            if (chOpt.isNone()) {
+                return false
+            }
+            let ch = chOpt.getOrThrow()
+            let nowMs = (DateTime.now() - DateTime.UnixEpoch).toMilliseconds()
+            let windowMs = AppConfig.channelProbeFailWindow * 1000
+            let threshold = AppConfig.channelProbeFailThreshold
+
+            let prevStreak = ChannelService.readHealthInt(ch.health, "failStreak")
+            let prevFailAt = ChannelService.readHealthInt(ch.health, "failStreakAt")
+
+            // 失败计数：窗口内的旧计数累加，窗口外（或首次）从 1 重新计
+            var streak = 0
+            if (!ok) {
+                if (countFailure) {
+                    if (prevStreak > 0 && (nowMs - prevFailAt) <= windowMs) {
+                        streak = prevStreak + 1
+                    } else {
+                        streak = 1
+                    }
+                } else {
+                    // 配置缺失不是失败 ⇒ 计数归零，不保留历史旧值。
+                    // 否则用户配好 key 后第一次探测失败，会从旧值（1600+）起步
+                    // 一次就达到阈值把通道摘掉 —— 旧语义是连续 3 次才摘。
+                    // 顺带：启动全量校正时会把 2026-10 遗留的 failStreak 脏数据清掉。
+                    streak = 0
+                }
+            }
+            let failAt = if (ok || !countFailure) { 0 } else { nowMs }
+
+            // 写 health 快照（用户面状态，必须如实）
+            var healthMap = HashMap<String, JsonValue>()
+            healthMap.add("ok", JsonBool(ok))
+            healthMap.add("detail", JsonString(ChannelService.truncateDetail(detail)))
+            healthMap.add("failStreak", JsonInt(streak))
+            healthMap.add("failStreakAt", JsonInt(failAt))
+            healthMap.add("checked_at", JsonString(DateTime.now().toString()))
+            this.applyProbeResult(code, ch.capabilities, JsonObject(healthMap).toJsonString())
+
+            // 状态机：失败达阈值 -> degraded；探活成功且曾 degraded -> enabled
+            var newStatus = ch.status
+            if (!ok && countFailure && streak >= threshold) {
+                newStatus = "degraded"
+            } else if (ok && ch.status == "degraded") {
+                newStatus = "enabled"
+            }
+            if (newStatus != ch.status) {
+                this.applyHealthStatus(code, newStatus)
+                LogUtils.info("ChannelService.applyOutcome: ${code} 状态 ${ch.status} -> ${newStatus} (failStreak=${streak})")
+            }
+
+            // 健康历史表：成功必记（恢复事件）；失败按节流窗口记（避免表线性膨胀）
+            if (recordHistory) {
+                let throttleMs = AppConfig.channelProbeHistoryThrottle * 1000
+                let needRecord = if (ok) {
+                    true
+                } else {
+                    (nowMs - prevFailAt) > throttleMs
+                }
+                if (needRecord) {
+                    this.writeHealthHistory(ch, modelId, ok, detail)
+                }
+            }
+            return true
+        } catch (e: Exception) {
+            LogUtils.error("ChannelService.applyOutcome(${code}) 失败：${e.message}")
+            return false
+        }
+    }
+
+    /**
+     * 事件驱动的失败回写（聊天失败 / 后台任务失败时调用）。
+     *
+     * 与周期探活分开成两个方法，是为了让调用点的意图显式：
+     * 「我用这个通道失败了」≠「我探了这个通道，探失败了」。
+     */
+    public func reportFailure(code: String, detail: String): Bool {
+        this.applyOutcome(code, false, detail, recordHistory: true)
+    }
+
+    /**
+     * 从 ChatModel 实例反查通道 code。
+     *
+     * 【怎么拿 code】通道模型实例由 `AdapterFactory.buildChatModel(channel, modelId)`
+     * 构造，`OpenAIChatModel` / `TokendanceChatModel` 的 `provider` 字段存的就是
+     * **channel.code**（不是 "openai" 这类协议名）。`LazyChatModel` 走 DB 默认通道时，
+     * `resolve()` 造出的实例同样以 code 为 provider。
+     *
+     * 兜底校验：`provider` 不一定等于 code（如 ollama 协议硬编码返回 "ollama"），
+     * 故用注册表反查一次 —— **查不到就返回空串，不猜、不误写**。
+     */
+    public func channelCodeOf(model: ?ChatModel): String {
+        match (model) {
+            case Some(m) =>
+                let provider = m.provider
+                if (provider.isEmpty()) {
+                    return ""
+                }
+                if (ChannelRegistry.shared().getChannel(provider).isSome()) {
+                    return provider
+                }
+                return ""
+            case None => ""
+        }
+    }
+
+    /**
+     * 依次尝试多个模型来源，返回第一个能解析出通道 code 的。
+     *
+     * 【为什么要多个来源】同一次调用里可能有好几处「当前用的模型」：
+     * - 请求级模型：用户在界面切换器选的通道（最准）
+     * - agent 当前模型：`agent.model` 可能已被请求级覆盖过
+     * - 默认模型：`LazyChatModel` ⇒ DB 默认通道
+     * 失败回写要落到**真正发请求的那个通道**上，故按精度从高到低依次尝试。
+     *
+     * @param first 请求级模型
+     * @param second agent 当前模型
+     * @param third 默认模型
+     * @return 通道 code；全都取不到时返回空串（调用方应跳过回写）
+     */
+    public func resolveChannelCode(first!: ?ChatModel, second!: ?ChatModel, third!: ?ChatModel): String {
+        let c1 = this.channelCodeOf(first)
+        if (!c1.isEmpty()) {
+            return c1
+        }
+        let c2 = this.channelCodeOf(second)
+        if (!c2.isEmpty()) {
+            return c2
+        }
+        return this.channelCodeOf(third)
+    }
+
+    /**
+     * 写一条健康历史（llm_channel_health）。
+     */
+    private func writeHealthHistory(
+        ch: LlmChannelPO,
+        modelId: Option<String>,
+        ok: Bool,
+        detail: String
+    ): Unit {
+        try {
+            let daoOpt = ORM.executor() as LlmChannelHealthDAO
+            if (let Some(dao) <- daoOpt) {
+                let po = LlmChannelHealthPO(
+                    "",
+                    ch.id,
+                    modelId,
+                    ok,
+                    0,
+                    None<String>,
+                    Some(ChannelService.truncateDetail(detail)),
+                    DateTime.now()
+                )
+                dao.insertModelChannelHealth(po)
+            }
+        } catch (e: Exception) {
+            LogUtils.error("ChannelService.writeHealthHistory(${ch.code}) 失败：${e.message}")
+        }
+    }
+
+    /**
+     * 从 health JSON 里读一个整数字段；缺失 / 解析失败一律按 0 处理。
+     */
+    private static func readHealthInt(healthJson: String, key: String): Int64 {
+        if (healthJson.isEmpty()) {
+            return 0
+        }
+        try {
+            let root = JsonValue.fromStr(healthJson)
+            if (root is JsonObject) {
+                let obj = root.asObject()
+                if (let Some(v) <- obj.get(key)) {
+                    if (v is JsonInt) {
+                        return v.asInt().getValue()
+                    }
+                }
+            }
+        } catch (_: Exception) {}
+        return 0
+    }
+
+    /**
+     * 截断失败原文（按 Rune 截断，避免把中文切乱码）。
+     */
+    private static func truncateDetail(s: String): String {
+        let maxLen = 500
+        if (s.size <= maxLen) {
+            return s
+        }
+        let runes = s.toRuneArray()
+        if (runes.size <= maxLen) {
+            return s
+        }
+        var out = ""
+        var i = Int64(0)
+        while (i < maxLen) {
+            out = out + runes[i].toString()
+            i = i + 1
+        }
+        return out + "..."
     }
 
     // ==================== T016：模型清单查询 ====================

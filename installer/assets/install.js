@@ -1,4 +1,4 @@
-// install.js - AgentSkills Runtime 安装配置脚本
+// install.js - AgentSkills-runtime 安装配置脚本
 
 // NestJS 后端服务器地址
 const API_BASE_URL = 'http://localhost:3000';
@@ -1380,7 +1380,7 @@ class InstallWizard {
                 statusIcon.textContent = '❌';
                 statusText.textContent = '未安装';
                 statusDetails.innerHTML = `
-                    <p>AgentSkills Runtime 未安装</p>
+                    <p>AgentSkills-runtime 未安装</p>
                     <p style="color: #666; font-size: 12px;">点击"安装 Runtime"按钮开始安装，或点击"下一步"跳过</p>
                 `;
 

@@ -101,6 +101,19 @@ public class SyncController {
                         return
                     case None => ()
                 }
+            } else if (entityType == "config") {
+                // T-028：sourcePath 即 env_key；必须显式传，空串直接 400（K9 单键限制）。
+                if (sourcePath.isEmpty()) {
+                    res.status(400).json("{\"success\":false,\"reason\":\"sourcePath(env_key) is required for config\"}")
+                    return
+                }
+                match (syncService.getConfigStatus(sourcePath)) {
+                    case Some(view) =>
+                        // view.toJson() 由 JsonObject 组装，三态字段已转义，无需手工拼串。
+                        res.status(200).json("{\"success\":true,\"data\":${view.toJson()}}")
+                        return
+                    case None => ()
+                }
             }
             res.status(404).json("{\"success\":false,\"reason\":\"Not found\"}")
         } catch (e: Exception) {
@@ -113,7 +126,8 @@ public class SyncController {
         try {
             let agentSummary = syncService.getAgentSummary()
             let skillSummary = syncService.getAgentSkillSummary()
-            res.status(200).json("{\"success\":true,\"data\":{\"agent\":{\"synced\":${agentSummary.syncedCount},\"pending\":${agentSummary.pendingCount},\"failed\":${agentSummary.failedCount}},\"agent_skill\":{\"synced\":${skillSummary.syncedCount},\"pending\":${skillSummary.pendingCount},\"failed\":${skillSummary.failedCount}}}}")
+            let configSummary = syncService.getConfigSummary()
+            res.status(200).json("{\"success\":true,\"data\":{\"agent\":{\"synced\":${agentSummary.syncedCount},\"pending\":${agentSummary.pendingCount},\"failed\":${agentSummary.failedCount}},\"agent_skill\":{\"synced\":${skillSummary.syncedCount},\"pending\":${skillSummary.pendingCount},\"failed\":${skillSummary.failedCount}},\"config\":{\"synced\":${configSummary.syncedCount},\"pending\":${configSummary.pendingCount},\"failed\":${configSummary.failedCount},\"total\":${configSummary.totalEntities}}}}")
         } catch (e: Exception) {
             LogUtils.error("SyncController", "getSummary: ${e.message}")
             res.status(500).json("{\"success\":false,\"reason\":\"${e.message}\"}")

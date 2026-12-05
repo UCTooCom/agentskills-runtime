@@ -26,9 +26,13 @@
  * - **只做"执行一个回合"，不做编排**。编排仍在 COMPOSITION.yaml（插件侧 D-P-H-E
  *   收敛循环），本类不读 COMPOSITION、不决定轮次上限、不做自进化。
  *   这与 `SKILL.md:144`「不要在宿主侧另起一套编排」不冲突：那是编排，这是执行者。
- * - **不写 `agent_tasks.status`**。特别**不得置 2（已完成）**——spec 5.6.1 规则 7
+ * - **不写 `agent_tasks.status` 的终态**。特别**不得置 2（已完成）**——spec 5.6.1 规则 7
  *   要求未经用户确认不得交付，`LrtPluginExecutor` 存在的初衷就是不碰状态
- *   （见 `LrtPluginExecutor` 类注释）。状态迁移仍由插件按两段式负责。
+ *   （见 `LrtPluginExecutor` 类注释）。交付确认仍由 `lrt-deliver` 走插件完成。
+ *   【2026-11-28 例外】仅做 0→1 的"已开跑"迁移（markRunning）：唯一原写入者是插件
+ *   `runTask`，但宿主→插件 invoke 实测 100% 超时使它从未被调度，status 永久停在 0。
+ *   该例外不触碰任何终态，详见
+ *   `.codeartsdoer/specs/long-running-task/problem-analysis-20261128-lrt-state-stuck.md`。
  * - **只写 `long_running_task_artifact` 与 `payload` 的只读型留痕键**
  *   （`host_round` / `host_round_at` / `host_last_artifacts`），
  *   不碰插件用于进度判定的 `completed_steps` / `intermediate_result` 等键，避免双写。
@@ -62,8 +66,10 @@
 package magic.app.services.lrt
 
 import std.collection.{ArrayList, concurrent.ConcurrentHashMap}
+import std.core.Duration
 import std.env.{getWorkingDirectory, getVariable}
 import std.fs.{Directory, File, exists}
+import std.sync.AtomicBool
 import std.time.DateTime
 import stdx.encoding.json.{JsonValue, JsonObject, JsonString, JsonInt}
 import magic.log.LogUtils
@@ -71,7 +77,7 @@ import magic.app.core.database.DbSerialLock
 import magic.app.models.uctoo.AgentTasksPO
 import magic.app.services.bridge.{AgentRuntimeBridge, CheckpointManager, LrtEventBridge}
 import magic.app.services.uctoo.AgentTasksService
-import magic.core.agent.{AgentRequest, AgentResponseStatus}
+import magic.core.agent.{AgentRequest, AgentResponse, AgentResponseStatus}
 import magic.core.message.Conversation
 import f_base.Result
 import f_orm.*
@@ -166,6 +172,10 @@ public class LrtHostExecutor {
             return
         }
         try {
+            // 【2026-11-28 根因修复】先推进 status 0→1。历史上这一步只由插件 runTask 做，
+            // 但宿主→插件 invoke 100% 超时使插件从未被调度，status 永久停在 0。
+            // 这里只做 0→1 的"已开跑"语义推进，终态仍留给交付确认（宿主不置 2）。
+            LrtHostExecutor.markRunning(taskId)
             let outcome = LrtHostExecutor.runRound(
                 taskId, agentId, userId,
                 creator: creator, ownerUserId: ownerUserId, crontabId: crontabId
@@ -175,14 +185,21 @@ public class LrtHostExecutor {
                 "宿主回合结束: taskId=${taskId}, round=${outcome.round}, ok=${outcome.ok}, "
                 + "artifacts=${outcome.artifacts.size}, summary=${outcome.summary}"
             )
+            // 【2026-11-28 修复】回合收尾推一条进度事件：与提交点的事件共同构成
+            // 最小可视化闭环，保证非 HTML 产物型任务的进度卡也能持续更新。
+            LrtHostExecutor.pushRoundProgress(
+                taskId, agentId, outcome.round, Int64(outcome.artifacts.size), outcome.summary
+            )
             // 验核触发（RC-A · 方案 A 队列）：
             // 改为单线程同步调用，不另起 spawn 写共享 stdio —— 之前的 fire-and-forget
             // 在子线程里写宿主↔插件的 stdio 通道，触发 `The stream write error`，
             // 导致收敛循环整轮失败、任务永不收敛、crontab 无限续跑烧光 token。
-            // 插件 lrt-execute handler 自身会 spawn 收敛循环并立即返回 "async started"，
-            // 故本调用不会阻塞 60s，也不会与插件回呼 host.db 形成嵌套 RPC 死锁
-            // （host.client.call 快速返回，插件在自身 spawn 线程里跑 runTask→host.db，
-            // 由宿主 stdio server 单线程处理）。
+            // 【2026-11-28 实测订正】原注释假设"插件 execute 立即返回 async started，
+            // 不会阻塞 60s"——历史日志证明这个假设不成立：宿主→插件 invoke 100%
+            // 在 60s 后 Request timeout。本调用确实会占用回合线程最多 60s，
+            // 但它已运行在 spawn 的回合里（不占 HTTP 线程），且失败时有下方兜底
+            // 交棒人工评审，不会再让状态机卡死。详见：
+            // .codeartsdoer/specs/long-running-task/problem-analysis-20261128-lrt-state-stuck.md
             // 同时把验核请求落 DB 队列 lrt_verify_job 做持久化记录，作为事件驱动触发源。
             LrtHostExecutor.enqueueVerify(taskId, outcome.round, userId, ownerUserId, agentId)
             match (LrtPluginClient.execute(
@@ -196,8 +213,12 @@ public class LrtHostExecutor {
                     )
                 case Err(e) =>
                     LogUtils.warn(LrtHostExecutor.TAG, "插件验核触发失败: taskId=${taskId}, reason=${e}")
+                    // 【2026-11-28 根因修复】插件 RPC 不可用时不能让流程停在"运行中"：
+                    // 宿主写 awaiting_review 并推 review_required，把任务交棒给用户确认。
+                    LrtHostExecutor.handoffToReviewOnRpcFailure(taskId, agentId, outcome, e)
                 case _ =>
                     LogUtils.warn(LrtHostExecutor.TAG, "插件验核无结果: taskId=${taskId}")
+                    LrtHostExecutor.handoffToReviewOnRpcFailure(taskId, agentId, outcome, "empty_result")
             }
         } finally {
             LrtHostExecutor.releaseRound(taskId)
@@ -330,17 +351,59 @@ public class LrtHostExecutor {
             let question = LrtHostExecutor.buildPrompt(goal, round, payload, roundDir)
             // lrtTaskId 标记：本次执行属于长程任务回合（ReactExecutor 据此在失败时
             // 使用「任务执行异常中断」文案；普通聊天不带该标记，走对话失败文案）。
-            let response = agent.chat(
-                AgentRequest(question, conversation: conversation, lrtTaskId: Some(taskId))
+            // toolInvokeTier 标记 LRT 档：工具超时上限比普通档宽（见 Config 分档注释）。
+            //
+            // 【L3-a · 2026-11-29】回合级超时闸 + 回合内进度心跳：
+            // 此前 agent.chat 是同步直调且**没有任何回合级超时**——单次模型调用
+            // readTimeout 5 分钟 × LRT 步数预算 100 步，理论上界数小时；期间又一条
+            // progress_update 都不推，前端进度卡只能一直停在「0% 且无动静」。
+            // 现在把回合放进 spawn+Future：超时即交棒人工评审（状态机不再卡死），
+            // 同时起一个心跳线程周期推 progress_update，让卡片持续有动静。
+            //
+            // 注意：仓颉 Future.cancel() 只发取消请求、不中断已在运行的线程，
+            // 所以超时后 agent.chat 线程仍会跑完；但回合不再等它，交棒人工评审后
+            // 不会无限续跑。
+            let convoSnapshot = conversation
+            let agentRef = agent
+            let roundFuture: Future<AgentResponse> = spawn { =>
+                agentRef.chat(
+                    AgentRequest(question, conversation: convoSnapshot, lrtTaskId: Some(taskId),
+                        toolInvokeTier: Some("lrt"))
+                )
+            }
+            // 心跳只在有 SSE 通道（payload.session_id 非空）时才有意义；纯 cron 任务跳过。
+            let sessionId = LrtHostExecutor.strField(payload, "session_id")
+            let stopHeartbeat = LrtHostExecutor.startRoundHeartbeat(
+                taskId, sessionId, agentId, LrtHostExecutor.strField(payload, "trace_id"),
+                round, LrtHostExecutor.maxHostRounds(), LrtHostExecutor.heartbeatIntervalSeconds()
             )
-            content = response.content
-            responseStatus = response.status
+            var roundTimeout = false
+            var response: Option<AgentResponse> = None
+            try {
+                response = Some(roundFuture.get(Duration.second * LrtHostExecutor.roundTimeoutSeconds()))
+            } catch (ex: TimeoutException) {
+                roundTimeout = true
+                LogUtils.warn(
+                    LrtHostExecutor.TAG,
+                    "宿主回合超时（${LrtHostExecutor.roundTimeoutSeconds()}s），交棒人工评审: taskId=${taskId}, round=${round}"
+                )
+            }
+            stopHeartbeat.store(true)
+            if (roundTimeout) {
+                LrtHostExecutor.setAwaitingReview(taskId, payload,
+                    "宿主回合超时（${LrtHostExecutor.roundTimeoutSeconds()}s），转人工评审（taskId=${taskId}）")
+                out.summary = "宿主回合超时（${LrtHostExecutor.roundTimeoutSeconds()}s），转人工评审：taskId=${taskId}"
+                return out
+            }
+            let roundResponse = response.getOrThrow()
+            content = roundResponse.content
+            responseStatus = roundResponse.status
             executed = true
             // 检查点：下一回合从这里接着跑。保存失败只记日志——
             // 检查点是"可恢复性"保障，不该因为存不下就让正在跑的长程任务当场失败。
             try {
                 let lockKey = if (crontabId.isEmpty()) { taskId } else { crontabId }
-                let _ = checkpointManager.saveCheckpoint(effAgentId, response.execution, Some(lockKey))
+                let _ = checkpointManager.saveCheckpoint(effAgentId, roundResponse.execution, Some(lockKey))
             } catch (e: Exception) {
                 LogUtils.warn(LrtHostExecutor.TAG, "检查点保存失败（继续执行）: ${e.message}")
             }
@@ -585,7 +648,10 @@ public class LrtHostExecutor {
 
     /// RC-C：宿主侧回合预算上限（默认 20）。达到上限仍未收敛则转人工评审，不再无限续跑烧 token。
     /// 可用 LRT_MAX_HOST_ROUNDS 覆盖。
-    private static func maxHostRounds(): Int64 {
+    ///
+    /// 同时充当**进度分母**：回合数是长程任务唯一可靠的进度单位——规划降级时
+    /// sub_goals 为空，拿不到"子目标数"这种基线，用 0/0 只会让进度卡恒 0%。
+    public static func maxHostRounds(): Int64 {
         match (getVariable("LRT_MAX_HOST_ROUNDS")) {
             case Some(v) =>
                 let t = v.trimAscii()
@@ -598,6 +664,214 @@ public class LrtHostExecutor {
             case None => ()
         }
         20
+    }
+
+    // ── L3-a：回合级超时闸 + 回合内进度心跳（2026-11-29）──────────────
+
+    /**
+     * 单个宿主回合的最长执行秒数（超时即交棒人工评审）。
+     *
+     * 为什么必须有闸：agent.chat 是同步直调，模型单次 readTimeout 5 分钟 ×
+     * LRT 步数预算 100 步，理论上界是数小时；回合跑太久，锁会被下一轮判定为陈旧
+     * 并接管，于是两个回合并发跑同一个 Agent。
+     *
+     * 默认 1500 秒（25 分钟）——**必须小于**锁的陈旧阈值 MAX_ROUND_MS（30 分钟）：
+     * 让"超时交棒"先于"锁被判陈旧"发生，避免并发回合。
+     * 一轮做不完是正常现象：长程任务本来就靠多回合推进，回合超时只交棒人工评审，
+     * 不会让任务丢产物（已落盘的 round-*.md 仍在）。
+     *
+     * 可用 LRT_ROUND_TIMEOUT_SEC 覆盖（不建议调到 1800 以上）。
+     */
+    public static func roundTimeoutSeconds(): Int64 {
+        match (getVariable("LRT_ROUND_TIMEOUT_SEC")) {
+            case Some(v) =>
+                let t = v.trimAscii()
+                if (!t.isEmpty()) {
+                    match (Int64.tryParse(t)) {
+                        case Some(n) => if (n > 0) { return n }
+                        case None => ()
+                    }
+                }
+            case None => ()
+        }
+        1500
+    }
+
+    /**
+     * 回合内心跳的间隔秒数（每次心跳推一条 progress_update）。
+     *
+     * 可用 LRT_ROUND_HEARTBEAT_SEC 覆盖；下限 5 秒，避免配置成 1 秒把 SSE 打爆。
+     */
+    public static func heartbeatIntervalSeconds(): Int64 {
+        var seconds: Int64 = 15
+        match (getVariable("LRT_ROUND_HEARTBEAT_SEC")) {
+            case Some(v) =>
+                let t = v.trimAscii()
+                if (!t.isEmpty()) {
+                    match (Int64.tryParse(t)) {
+                        case Some(n) => if (n > 0) { seconds = n }
+                        case None => ()
+                    }
+                }
+            case None => ()
+        }
+        if (seconds < 5) { 5 } else { seconds }
+    }
+
+    /**
+     * 启动回合内进度心跳，返回停止句柄（回合结束时 store(true) 收口）。
+     *
+     * 为什么需要：L0/L1/L2 修的是"卡死"，修不了"静默"——回合执行期间一条
+     * progress_update 都不推，前端进度卡只能一直停在「0% 且无动静」，
+     * 用户分不清"正在跑"和"卡死了"。
+     *
+     * 写法与 WebMCPProtocol 的 progress 定时器同款（本地 let AtomicBool + spawn）：
+     * AtomicBool 是引用类型，主线程 store(true) 即可让心跳线程自行退出。
+     *
+     * 分母用宿主回合预算（maxHostRounds），分子用"本回合之前已完成的回合数"，
+     * 于是进度条是真实的"第 N / M 回合"，而不是恒 0%。
+     *
+     * 无 SSE 通道（sessionId 为空，如纯 cron 任务）时直接返回一个已置位的句柄，
+     * 不起线程。
+     */
+    private static func startRoundHeartbeat(
+        taskId: String,
+        sessionId: String,
+        agentId: String,
+        traceId: String,
+        round: Int64,
+        totalSteps: Int64,
+        intervalSeconds: Int64
+    ): AtomicBool {
+        let stop = AtomicBool(false)
+        if (sessionId.isEmpty()) {
+            stop.store(true)
+            return stop
+        }
+        let startedAt = DateTime.now()
+        spawn {
+            while (!stop.load()) {
+                sleep(Duration.second * intervalSeconds)
+                // 不用 break：仓颉闭包内不写 break，改用嵌套 if 收口
+                // （写法与 WebMCPProtocol 的 progress 定时器同款）。
+                if (!stop.load()) {
+                    try {
+                        let elapsedMs = (DateTime.now() - startedAt).toMilliseconds()
+                        let elapsedSec = elapsedMs / 1000
+                        // 本回合尚未结束，故已完成回合数 = round - 1
+                        let done = if (round > 1) { round - 1 } else { 0 }
+                        let step = "宿主回合 ${round} 执行中（已用 ${elapsedSec}s）"
+                        let summary = "回合 ${round}/${totalSteps} 执行中，已用 ${elapsedSec}s"
+                        LrtEventBridge.instance.pushProgressUpdate(
+                            taskId, sessionId, agentId, done, totalSteps, step, None, summary, traceId
+                        )
+                    } catch (e: Exception) {
+                        LogUtils.warn(LrtHostExecutor.TAG, "回合心跳推送失败（不影响回合）: ${e.message}")
+                    }
+                }
+            }
+        }
+        stop
+    }
+
+    /// 【2026-11-28 根因修复】宿主把 status 从 pending(0) 推进到 running(1)。
+    ///
+    /// 语义与插件 LrtExecutor.runTask 里的 updateTaskStatus(taskId, 1) 完全一致：
+    /// "已被调度器唤起、真的开始跑了"，不是虚报完成。历史上这一步**只**由插件做，
+    /// 而宿主→插件 invoke 100% 超时，导致 status 永远停在 0，进度卡永不闭环。
+    /// 约束：只推进 0→1；终态（2/3/4/5）一律不碰；宿主永不置 2（spec 5.6.1 规则 7）。
+    private static func markRunning(taskId: String): Unit {
+        if (taskId.isEmpty()) { return }
+        try {
+            let service = AgentTasksService()
+            match (service.getById(taskId).data) {
+                case Some(task) =>
+                    let st: Int32 = task.status.getOrDefault({ => 0 })
+                    if (st == 0) {
+                        let running: Int32 = 1
+                        let po = AgentTasksPO()
+                        po.status = Some(running)
+                        let _ = service.update(taskId, po)
+                        LogUtils.info(LrtHostExecutor.TAG, "宿主推进状态: taskId=${taskId}, 0 -> 1")
+                    }
+                case None => ()
+            }
+        } catch (e: Exception) {
+            LogUtils.warn(LrtHostExecutor.TAG, "宿主推进 status=1 失败: ${e.message}")
+        }
+    }
+
+    /// 【2026-11-28 根因修复】插件 RPC 超时/不可达时的兜底交棒。
+    ///
+    /// 插件 runTask 本应负责写 awaiting_review 并 emit review_required，
+    /// 但宿主→插件 invoke 100% 超时使它从未被调度。宿主在这里补上这两步，
+    /// 让用户能从"永远运行中"进入确认/评审环节。**不置 status=2**。
+    private static func handoffToReviewOnRpcFailure(
+        taskId: String, agentId: String, outcome: LrtRoundOutcome, reason: String
+    ): Unit {
+        try {
+            let service = AgentTasksService()
+            let taskOpt = service.getById(taskId).data
+            if (taskOpt.isNone()) {
+                return
+            }
+            let row = taskOpt.getOrThrow()
+            // 终态守卫：已确认交付/失败/取消的任务不再重复推评审卡片
+            let st: Int32 = row.status.getOrDefault({ => 0 })
+            if (st >= 2) {
+                return
+            }
+            let payload = LrtHostExecutor.parsePayload(row.payload)
+            LrtHostExecutor.setAwaitingReview(taskId, payload, "plugin_rpc_timeout: ${reason}")
+            let sessionId = LrtHostExecutor.strField(payload, "session_id")
+            let goal = LrtHostExecutor.strField(payload, "goal")
+            let traceId = LrtHostExecutor.strField(payload, "trace_id")
+            let summary = "宿主回合已完成（${outcome.summary}），但插件 RPC 未响应，已交棒人工评审"
+            LrtEventBridge.instance.pushReviewRequired(
+                taskId, sessionId, agentId,
+                0.0, outcome.artifacts.size, summary, goal, traceId
+            )
+            LogUtils.warn(
+                LrtHostExecutor.TAG,
+                "宿主兜底：插件 RPC 未响应，已交棒人工评审: taskId=${taskId}, reason=${reason}"
+            )
+        } catch (e: Exception) {
+            LogUtils.warn(LrtHostExecutor.TAG, "宿主兜底交棒失败: taskId=${taskId}, reason=${e.message}")
+        }
+    }
+
+    /// 【2026-11-28 修复】回合收尾推进度事件。
+    ///
+    /// 此前宿主侧唯一实际发出的 lrt_event 是 HTML 产物推送（artifact_ready）：
+    /// 纯数据型任务（写库/查询）没有 .html 产物 ⇒ 全程零事件 ⇒ 前端进度卡永不显示。
+    /// 这里在回合结束后补一条 progress_update，不依赖插件 RPC、不依赖产物形态。
+    /// 观测面取舍：异常只记日志不上抛；纯 cron 任务 payload 无 session_id 则跳过 SSE。
+    private static func pushRoundProgress(
+        taskId: String, agentId: String, round: Int64,
+        artifactCount: Int64, summary: String
+    ): Unit {
+        try {
+            let rowOpt = AgentTasksService().getById(taskId).data
+            if (rowOpt.isNone()) {
+                return
+            }
+            let payload = LrtHostExecutor.parsePayload(rowOpt.getOrThrow().payload)
+            let sessionId = LrtHostExecutor.strField(payload, "session_id")
+            if (sessionId.isEmpty()) {
+                return
+            }
+            let traceId = LrtHostExecutor.strField(payload, "trace_id")
+            let step = "宿主回合 ${round} 已执行，产物 ${artifactCount} 项，等待验核"
+            // 分子/分母用真实回合进度（round / 回合预算），不用 0/0：
+            // 0/0 会让 computePercent 恒返回 0.0，前端进度卡被钉死在 0%。
+            let totalSteps = LrtHostExecutor.maxHostRounds()
+            LrtEventBridge.instance.pushProgressUpdate(
+                taskId, sessionId, agentId,
+                round, totalSteps, step, None, summary, traceId
+            )
+        } catch (e: Exception) {
+            LogUtils.warn(LrtHostExecutor.TAG, "回合进度事件推送失败（不影响执行）: ${e.message}")
+        }
     }
 
     /// RC-C：置 payload.awaiting_review=1，交棒人工而不是空转到余额耗尽。

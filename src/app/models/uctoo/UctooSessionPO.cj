@@ -56,6 +56,12 @@ public class UctooSessionPO {
         @ORMField['creator']
     public var creator: Option<String> = None<String>
 
+        @ORMField['delegation_id']
+    public var delegationId: Option<String> = None<String>
+
+        @ORMField['instance_id']
+    public var instanceId: Option<String> = None<String>
+
     public init() {}
 
     public init(
@@ -68,7 +74,9 @@ public class UctooSessionPO {
                 authProvider: Int32,
                 id: String,
                 deletedAt: Option<DateTime>,
-                creator: Option<String>
+                creator: Option<String>,
+                delegationId: Option<String>,
+                instanceId: Option<String>
     ) {
                 this.userId = userId
                 this.valid = valid
@@ -80,6 +88,8 @@ public class UctooSessionPO {
                 this.id = id
                 this.deletedAt = deletedAt
                 this.creator = creator
+                this.delegationId = delegationId
+                this.instanceId = instanceId
     }
 
     /// 序列化为 JsonValue
@@ -95,6 +105,8 @@ public class UctooSessionPO {
         map.add("id", this.id.toJsonValue())
         map.add("deleted_at", optionToJsonValue(this.deletedAt))
         map.add("creator", optionToJsonValue(this.creator))
+        map.add("delegation_id", optionToJsonValue(this.delegationId))
+        map.add("instance_id", optionToJsonValue(this.instanceId))
         return JsonObject(map)
     }
 

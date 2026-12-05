@@ -8,13 +8,13 @@
   # 2026-10-20 起宿主源码本行亦固定为 -O2（全量优化发布，无「开发/发布」切换）；
   # 原 build-release.bat（临时切 -O2 再还原）已删除；注意 lto 在 Windows 上不生效。
   compile-option = "-Woff all -Woff unused -Woff parser -Woff deprecated --dy-std -O2 --cfg \"faiss=disable,sqlite=disable,llamacpp=disable,http=cj\""
-  description = "AgentSkills Runtime - A Cangjie implementation of the AgentSkills open standard"
+  description = "AgentSkills-runtime - A Cangjie implementation of the AgentSkills open standard"
   link-option = "--allow-multiple-definition"
   name = "magic"
   output-type = "static"
   src-dir = ""
   target-dir = ""
-  version = "0.0.30"
+  version = "0.0.32"
 
 [dependencies]
   plugin_spi = { path = "./libs/plugin-spi" }

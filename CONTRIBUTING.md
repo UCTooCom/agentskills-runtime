@@ -1,6 +1,6 @@
 # 贡献指南
 
-感谢你对 AgentSkills Runtime 项目的关注！本文档将指导你如何参与贡献。
+感谢你对 AgentSkills-runtime 项目的关注！本文档将指导你如何参与贡献。
 
 ## 开发环境搭建
 
@@ -171,7 +171,7 @@ cjpm check
 
 ## 技能贡献
 
-技能是AgentSkills Runtime的一等公民，贡献新技能是最高价值的贡献方式。
+技能是AgentSkills-runtime的一等公民，贡献新技能是最高价值的贡献方式。
 
 ### 技能目录结构
 

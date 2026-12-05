@@ -6,6 +6,10 @@ package magic.app.controllers.uctoo.config
 // ========== 自定义引入区域（在此区域添加自定义import，不会被覆盖）==========
 import magic.app.services.uctoo.ConfigUpdateItem
 import magic.app.services.uctoo.ConfigMetadataVO
+// 错误码 → HTTP 状态码映射要引用错误码常量本身，避免在两处各写一份字面量。
+import magic.app.services.uctoo.ConfigWriteErrno
+// `String.toLower()` 是 std.unicode 提供的扩展函数，必须显式导入才能调用
+import std.unicode.UnicodeStringExtension
 
 // ========== 自动生成代码区域（以下代码会被自动生成覆盖）==========
 //#region AutoCreateCode
@@ -612,6 +616,51 @@ public class ConfigController {
         if (let Some(lastSyncedAt) <- map.get("last_synced_at")) {
             // DateTime类型, 由数据库处理
         }
+        if (let Some(sourcePath) <- map.get("source_path")) {
+            let sourcePathStr = sourcePath as String
+            if (let Some(s) <- sourcePathStr) {
+                entity.sourcePath = Some<String>(s)
+            }
+        }
+        if (let Some(syncStatus) <- map.get("sync_status")) {
+            let syncStatusStr = syncStatus as String
+            if (let Some(s) <- syncStatusStr) {
+                entity.syncStatus = Some<String>(s)
+            }
+        }
+        if (let Some(lastSyncAt) <- map.get("last_sync_at")) {
+            // DateTime类型, 由数据库处理
+        }
+        if (let Some(declaredValue) <- map.get("declared_value")) {
+            let declaredValueStr = declaredValue as String
+            if (let Some(s) <- declaredValueStr) {
+                entity.declaredValue = Some<String>(s)
+            }
+        }
+        if (let Some(effectiveValue) <- map.get("effective_value")) {
+            let effectiveValueStr = effectiveValue as String
+            if (let Some(s) <- effectiveValueStr) {
+                entity.effectiveValue = Some<String>(s)
+            }
+        }
+        if (let Some(pendingRestart) <- map.get("pending_restart")) {
+            let pendingRestartBool = pendingRestart as Bool
+            if (let Some(v) <- pendingRestartBool) {
+                entity.pendingRestart = Some<Bool>(v)
+            }
+        }
+        if (let Some(declaredHash) <- map.get("declared_hash")) {
+            let declaredHashStr = declaredHash as String
+            if (let Some(s) <- declaredHashStr) {
+                entity.declaredHash = Some<String>(s)
+            }
+        }
+        if (let Some(writeSource) <- map.get("write_source")) {
+            let writeSourceStr = writeSource as String
+            if (let Some(s) <- writeSourceStr) {
+                entity.writeSource = Some<String>(s)
+            }
+        }
         return entity
     }
 
@@ -732,7 +781,7 @@ public class ConfigController {
             // 构建CSV内容
             let sb = StringBuilder()
             // 写入CSV头部
-            sb.append("id,name,parent_id,component,key,value,status,creator,created_at,updated_at,deleted_at,env_key,config_group,config_type,is_sensitive,default_value,validation_rule,description,display_order,editable,last_synced_at\n")
+            sb.append("id,name,parent_id,component,key,value,status,creator,created_at,updated_at,deleted_at,env_key,config_group,config_type,is_sensitive,default_value,validation_rule,description,display_order,editable,last_synced_at,source_path,sync_status,last_sync_at,declared_value,effective_value,pending_restart,declared_hash,write_source\n")
 
             // 写入数据行
             for (entity in entities) {
@@ -758,6 +807,14 @@ public class ConfigController {
                 sb.append(if (let Some(v) <- entity.displayOrder) { "\"" + v.toString() + "\"," } else { "" })
                 sb.append(if (let Some(v) <- entity.editable) { "\"" + v.toString() + "\"," } else { "" })
                 sb.append(if (let Some(v) <- entity.lastSyncedAt) { "\"" + v.toString() + "\"," } else { "" })
+                sb.append(if (let Some(v) <- entity.sourcePath) { "\"" + v + "\"," } else { "" })
+                sb.append(if (let Some(v) <- entity.syncStatus) { "\"" + v + "\"," } else { "" })
+                sb.append(if (let Some(v) <- entity.lastSyncAt) { "\"" + v.toString() + "\"," } else { "" })
+                sb.append(if (let Some(v) <- entity.declaredValue) { "\"" + v + "\"," } else { "" })
+                sb.append(if (let Some(v) <- entity.effectiveValue) { "\"" + v + "\"," } else { "" })
+                sb.append(if (let Some(v) <- entity.pendingRestart) { "\"" + v.toString() + "\"," } else { "" })
+                sb.append(if (let Some(v) <- entity.declaredHash) { "\"" + v + "\"," } else { "" })
+                sb.append(if (let Some(v) <- entity.writeSource) { "\"" + v + "\"," } else { "" })
                 sb.append("\n")
             }
 
@@ -772,6 +829,573 @@ public class ConfigController {
 
 
 //#endregion AutoCreateCode
+
+    // ==================== DDL 新列 × 生成区 × 自定义区（T-002 三态列） ====================
+    //
+    // 上方 `//#region AutoCreateCode` 区里与 8 个新列
+    // （source_path / sync_status / last_sync_at / declared_value /
+    //  effective_value / pending_restart / declared_hash / write_source）
+    // 相关的落位——PO 字段声明、`map` → PO 反序列化、CSV 导出表头与数据行——
+    //
+    // **是 crudgen 从 db_info 自动生成的产物，不是手工代码。**
+    //
+    // - 生成时机：T-003 重跑 `loaddbinfo → crudgen` 之后（loaddbinfo 把库表
+    //   结构写入 db_info，crudgen 以 db_info 为唯一列来源）；
+    // - 增量机制：crudgen 只替换 `//#region` 与 `//#endregion` 之间的内容，
+    //   **自定义区完全不动**；
+    // - 因此这 8 列的生成区落位**不要手工维护** —— 下次重跑 crudgen 会被覆盖，
+    //   手工改动既无意义也会被冲掉。
+    //
+    // ⚠️ 真正的回灌点在**自定义区**：`ConfigDAO.cj` 的 3 个自定义查询方法
+    // （findConfigByEnvKey / findConfigsByGroup / findAllEnvConfigs）的 SELECT
+    // 是手写的，crudgen 不管。**DDL 每次新增列，都必须手工同步这 3 处**。
+    // 漏补的后果：该方法查出的 PO 少字段 ⇒ 三态读出 `None`（不是报错，是静默缺值）。
+    //
+    // 本轮（T-002 的 8 列）已同步补齐，核对清单见
+    // `specs/system-config-sync-v1/test-report.md` §11。
+
+    // ==================== 管理页写入入口收敛（T-014） ====================
+    //
+    // ## 为什么是「自定义区 + 影子路由」，而不是直接改自动生成区
+    //
+    // 本文件上方的 `//#region AutoCreateCode` 区会被 crudgen **增量覆盖**
+    // （T-003 重跑 `loaddbinfo → crudgen` 时 config 表五层全部重新生成）。
+    // 把收敛逻辑写在那里，重跑一次脚手架就会被静默冲掉 —— 不报错、行为却退回旧口径。
+    //
+    // 所以本轮的做法是：
+    // - 业务分支写在 `ConfigService` 自定义区（本文件只调它）；
+    // - 本区新增 handler，`env_key` 为空时**直接回调既有 handler**，
+    //   ⇒ NULL 分支的请求路径与响应结构逐字节不变；
+    // - `ConfigRoute` 自定义区把同路径的 handler 注册在自动生成路由**之前**，
+    //   `Router.match()` 取首个命中 ⇒ 影子路由生效，自动生成的 handler 变为兜底。
+    //
+    // 分支口径（design §3.8 #3）：`env_key` 非空 → Gateway（真值写 `.env`）；
+    // `env_key` 为 NULL → 存量 UI 配置项保留表内 CRUD。
+
+    /**
+     * 从请求体里取 `env_key`（空串视同没有）。
+     *
+     * 参数:
+     *   - body: 已解析的请求体
+     *
+     * 返回:
+     *   - Option<String>: 非空 `env_key`；缺省或空串返回 `None`
+     */
+    private func envKeyFromBody(body: Option<Map<String, Any>>): Option<String> {
+        if (body.isNone()) {
+            return None<String>
+        }
+        let map = body.getOrThrow()
+        let anyValue = map.get("env_key")
+        if (anyValue.isNone()) {
+            return None<String>
+        }
+        let strOpt = anyValue.getOrThrow() as String
+        if (strOpt.isNone()) {
+            return None<String>
+        }
+        let key = strOpt.getOrThrow()
+        if (key.isEmpty()) {
+            None<String>
+        } else {
+            Some(key)
+        }
+    }
+
+    /**
+     * 取当前登录用户 id（取不到返回空串）。
+     *
+     * 参数:
+     *   - req: 请求
+     *
+     * 返回:
+     *   - String: 用户 id；未登录返回空串
+     */
+    private func currentUserId(req: HttpRequest): String {
+        let userIdOpt = req.getLocals("userId")
+        var userIdStr = ""
+        match (userIdOpt) {
+            case Some(u) =>
+                match (u as String) {
+                    case Some(s) => userIdStr = s
+                    case None => ()
+                }
+            case None => ()
+        }
+        userIdStr
+    }
+
+    // ==================== 错误码 → HTTP 状态码映射 ====================
+    //
+    // ## 为什么需要这一层
+    //
+    // 修复前，本文件所有配置写入的失败出口一律 `HTTP 500 + errno 50001`，
+    // 真实错误码只以文本形式塞在 `errmsg` 里
+    // （如 `40301: Config LLM_CHANNEL_API_BASE is an llm_channel scoped key`）。
+    // 后果有三：
+    //
+    // - 调用方无法按语义分支（400 参数错 / 403 越权 / 409 冲突），
+    //   只能去解析错误文案 —— 把错误契约钉死在字符串上；
+    // - 审计与监控看到的是「服务端故障」，实际是客户端请求有问题，误报警；
+    // - 规格 §5.0.1 的错误码速查表（40001→400 / 40301→403 / 40901→409）形同虚设。
+    //
+    // ## 映射表为什么落在 Controller
+    //
+    // 错误码的**语义**归 `ConfigWriteErrno`（业务包），而「这个码对应哪个 HTTP
+    // 状态码」是**传输层**的事务，所以映射表放在 Controller；
+    // 但表里每一项都用 `ConfigWriteErrno` 的常量引用，不写字面量 ——
+    // 将来新增错误码时，一眼就能看出「这个码还没配状态码」。
+    //
+    // 兜底：未登记的错误码一律 500（不猜语义）。
+
+    /**
+     * 配置写入错误码 → HTTP 状态码。
+     *
+     * @param errno 错误码
+     * @return HTTP 状态码；未登记的错误码返回 500
+     */
+    private static func configErrnoStatus(errno: String): Int32 {
+        if (errno == ConfigWriteErrno.INVALID_PARAM) {
+            return 400
+        }
+        if (errno == ConfigWriteErrno.LLM_CHANNEL_FORBIDDEN) {
+            return 403
+        }
+        if (errno == ConfigWriteErrno.NOT_EDITABLE) {
+            return 409
+        }
+        500
+    }
+
+    /**
+     * 配置写入失败的标准响应。
+     *
+     * - 带结构化错误码 ⇒ 状态码按 `configErrnoStatus()` 选，响应体的 `errno`
+     *   回**真实错误码**（不再一律 50001）；
+     * - 无结构化错误码（业务规则拒绝，如改绑 / 绑定失败）⇒ 用调用方给的兜底
+     *   状态码与兜底错误码，行为与改造前一致。
+     *
+     * @param res 响应
+     * @param errno 结构化错误码；`None` 表示无登记错误码
+     * @param reason 错误说明（面向人）
+     * @param fallbackStatus 无错误码时的兜底状态码
+     * @param fallbackErrno 无错误码时的兜底错误码
+     */
+    private func respondConfigError(
+        res: HttpResponse,
+        errno: Option<String>,
+        reason: String,
+        fallbackStatus: Int32,
+        fallbackErrno: String
+    ): Unit {
+        if (errno.isSome()) {
+            let code = errno.getOrThrow()
+            res.status(ConfigController.configErrnoStatus(code)).json(
+                "{\"errno\":\"${code}\",\"errmsg\":\"${reason}\"}")
+        } else {
+            res.status(fallbackStatus).json(
+                "{\"errno\":\"${fallbackErrno}\",\"errmsg\":\"${reason}\"}")
+        }
+    }
+
+    // ==================== 表单字段解析加固（T-027） ====================
+    //
+    // ## 为什么要在 Controller 层补这一层
+    //
+    // crudgen 生成的 `mapToEntity` 用 `as Bool` / `as Int64` 解析表单字段，
+    // **只认原生类型**。而前端 TinyInput 一旦被编辑就回传字符串：
+    // `"false" as Bool` ⇒ `None` ⇒ 该字段被**静默丢弃**
+    // （新增时更糟：字段直接落 NULL —— 显式 NULL 会盖掉列默认值）。
+    //
+    // 三个字段受害最深：
+    //
+    // | 字段 | 旧控件 | 危害 |
+    // |---|---|---|
+    // | `editable` | 文本框 | Gateway 环节①以 40901 拒收写入 ⇒ 白名单键永远写不进 `.env` |
+    // | `is_sensitive` | 文本框 | 敏感标记不生效 |
+    // | `status` | 数字文本框 | 「表单没提交 ⇒ PO 默认 0 ⇒ 写成禁用」 |
+    //
+    // `mapToEntity` 在自动生成区（重跑 crudgen 会被覆盖），
+    // 故本层采用「生成区结果做底 + 稳健解析覆盖」的组合，**不动生成区**。
+
+    /**
+     * 稳健的布尔解析：原生布尔 / 字符串 / 数字都认。
+     *
+     * 语义要点：**无法识别 ⇒ `None`**（表示「表单没给这个值」），
+     * 而不是 `false` —— 把「没给」当成「false」会把库里的真值覆盖掉。
+     *
+     * 参数:
+     *   - raw: 请求体里取出的原始值
+     *
+     * 返回:
+     *   - Option<Bool>: 解析结果；无法识别时返回 `None`
+     */
+    private func parseBoolField(raw: Option<Any>): Option<Bool> {
+        if (raw.isNone()) {
+            return None<Bool>
+        }
+        match (raw.getOrThrow()) {
+            case b: Bool => Some<Bool>(b)
+            case s: String =>
+                let t = s.trimAscii().toLower()
+                if (t == "true" || t == "1" || t == "yes" || t == "on") {
+                    Some<Bool>(true)
+                } else if (t == "false" || t == "0" || t == "no" || t == "off") {
+                    Some<Bool>(false)
+                } else {
+                    None<Bool>
+                }
+            case i: Int64 => Some<Bool>(i == 1)
+            case i32: Int32 => Some<Bool>(i32 == 1)
+            case _ => None<Bool>
+        }
+    }
+
+    /**
+     * 稳健的整数解析：原生整数 / 数字字符串都认。
+     *
+     * 参数:
+     *   - raw: 请求体里取出的原始值
+     *
+     * 返回:
+     *   - Option<Int64>: 解析结果；无法识别时返回 `None`
+     */
+    private func parseIntField(raw: Option<Any>): Option<Int64> {
+        if (raw.isNone()) {
+            return None<Int64>
+        }
+        match (raw.getOrThrow()) {
+            case i: Int64 => Some<Int64>(i)
+            case i32: Int32 => Some<Int64>(Int64(i32))
+            case s: String => ConfigController.parseIntString(s)
+            case _ => None<Int64>
+        }
+    }
+
+    /**
+     * 数字字符串 → 整数（解析失败返回 `None`）。
+     *
+     * @param s 原始字符串
+     * @return 解析结果；空串或非法数字返回 `None`
+     */
+    private static func parseIntString(s: String): Option<Int64> {
+        let t = s.trimAscii()
+        if (t.isEmpty()) {
+            return None<Int64>
+        }
+        try {
+            return Some<Int64>(Int64.parse(t))
+        } catch (e: Exception) {
+            return None<Int64>
+        }
+    }
+
+    /**
+     * 请求体 → 实体的映射（在生成区 `mapToEntity` 之上做加固）。
+     *
+     * 底稿用生成区的 `mapToEntity`（其余字段的映射规则完全沿用），
+     * 只把**布尔与数值**字段换成稳健解析：
+     *
+     * - `editable` / `is_sensitive` / `pending_restart`：字符串也能解析；
+     * - `status` / `display_order`：数字字符串也能解析。
+     *
+     * 参数:
+     *   - map: 已解析的请求体
+     *
+     * 返回:
+     *   - ConfigPO: 映射结果
+     */
+    private func mapToEntityForWrite(map: Map<String, Any>): ConfigPO {
+        let entity = mapToEntity(map)
+        if (let Some(v) <- parseBoolField(map.get("editable"))) {
+            entity.editable = Some<Bool>(v)
+        }
+        if (let Some(v) <- parseBoolField(map.get("is_sensitive"))) {
+            entity.isSensitive = Some<Bool>(v)
+        }
+        if (let Some(v) <- parseBoolField(map.get("pending_restart"))) {
+            entity.pendingRestart = Some<Bool>(v)
+        }
+        if (let Some(v) <- parseIntField(map.get("status"))) {
+            entity.status = Int32(v)
+        }
+        if (let Some(v) <- parseIntField(map.get("display_order"))) {
+            entity.displayOrder = Some<Int32>(Int32(v))
+        }
+        entity
+    }
+
+    /**
+     * 新增路径的缺省值兜底。
+     *
+     * 表单没带 `status` 时用列默认值（启用），**不能落 0** ——
+     * 0 是「禁用」，把它当缺省值等于「新建一个配置项就是禁用状态」。
+     * 表单没带 `editable` 时同样用列默认值（可写）：显式 NULL 会盖掉列默认值，
+     * 且 Gateway 的 `coalesce(editable, true)` 只是兜底、不改库里的 NULL。
+     *
+     * 参数:
+     *   - entity: 待写入的实体（原地修正）
+     *   - body: 已解析的请求体
+     */
+    private func applyCreateDefaults(entity: ConfigPO, body: Map<String, Any>): Unit {
+        if (body.get("status").isNone()) {
+            entity.status = ConfigService.DEFAULT_STATUS
+        }
+        if (body.get("editable").isNone()) {
+            entity.editable = Some<Bool>(true)
+        }
+    }
+
+    /**
+     * 编辑路径的 `status` 合并：**表单没带 `status` ⇒ 沿用库中原值**。
+     *
+     * ## 为什么必须合并
+     *
+     * 编辑弹窗只提交**变更字段**（`getChangedFields` + `removeNull`），
+     * 没改 `status` 时请求体里根本没有这个字段。而：
+     *
+     * - `ConfigService.update()`（生成区）无条件执行 `existingEntity.status = entity.status`；
+     * - `ConfigProjectionWriter.updateMetadata()` 无条件写 `status`；
+     *
+     * 两处的 `entity.status` 在「表单没带」时都是 PO 的默认值 **0（禁用）**，
+     * 于是**任何一次编辑都会把配置项静默置为禁用**（2026-12-01 实测：
+     * 探活键行与天眼查行的 `status` 都被写成 0）。
+     *
+     * 参数:
+     *   - entity: 待写入的实体（原地修正）
+     *   - body: 已解析的请求体
+     *   - entityId: 行 id（用于读库中的原值）
+     */
+    private func applyStatusFromExisting(entity: ConfigPO, body: Map<String, Any>, entityId: String): Unit {
+        if (body.get("status").isSome()) {
+            return
+        }
+        let res = service.getById(entityId)
+        if (res.success) {
+            if (let Some(row) <- res.data) {
+                entity.status = row.status
+            }
+        }
+    }
+
+    /**
+     * 管理页新增（收敛版）—— `env_key` 非空走 Gateway，为空沿用既有表内 CRUD。
+     *
+     * 与改造前的差别（2026-12-01 T-027）：
+     *
+     * - 不再委托生成区的 `add()`（委托会重新解析请求体，
+     *   本层做的字段加固与缺省合并就白做了）；
+     * - 字段映射改用 `mapToEntityForWrite()`（布尔/数值字段认字符串）；
+     * - 新增时 `status` / `editable` 用列默认值兜底，不再天生「禁用 + 不可编辑」。
+     *
+     * 响应结构与生成区 `add()` 保持一致（200 / 400 / 401 / 500）。
+     *
+     * 参数:
+     *   - req: 请求
+     *   - res: 响应
+     */
+    public func addWithEnvBranch(req: HttpRequest, res: HttpResponse): Unit {
+        try {
+            let userIdOpt = req.getLocals("userId")
+            if (userIdOpt.isNone()) {
+                res.status(401).json("{\"errno\":\"40100\",\"errmsg\":\"未登录或登录已过期\"}")
+                return
+            }
+            let userIdStr = currentUserId(req)
+            if (userIdStr.isEmpty()) {
+                res.status(401).json("{\"errno\":\"40100\",\"errmsg\":\"未登录或登录已过期\"}")
+                return
+            }
+            let body = parseBody(req)
+            if (body.isNone()) {
+                res.status(400).json("{\"errno\":\"40001\",\"errmsg\":\"提交数据格式错误\"}")
+                return
+            }
+            let b = body.getOrThrow()
+            let entity = mapToEntityForWrite(b)
+            applyCreateDefaults(entity, b)
+
+            let envKey = this.envKeyFromBody(body)
+            let result = if (envKey.isSome()) {
+                service.createWithEnvBranch(entity, userIdStr)
+            } else {
+                service.createWithPermission(entity, userIdStr)
+            }
+            if (result.success) {
+                if (result.data.isSome()) {
+                    res.status(200).json(result.data.getOrThrow().toJson())
+                } else {
+                    res.status(500).json("{\"errno\":\"50001\",\"errmsg\":\"创建失败\"}")
+                }
+            } else {
+                let reason = result.reason ?? "创建失败"
+                this.respondConfigError(res, result.errno, reason, 500, "50001")
+            }
+        } catch (e: Exception) {
+            res.status(500).json("{\"errno\":\"50000\",\"errmsg\":\"${e.message}\"}")
+        }
+    }
+
+    /**
+     * 管理页修改（收敛版）—— `env_key` 非空走 Gateway，为空沿用既有表内 CRUD。
+     *
+     * 「恢复软删」不属于写值（不动 `.env`），仍走既有 handler。
+     *
+     * 与改造前的差别（2026-12-01 T-027）：
+     *
+     * - 不再委托生成区的 `edit()`（委托会重新解析请求体，本层的字段加固与
+     *   `status` 合并就白做了 —— 而 `status` 合并正是「编辑一次就禁用一个
+     *   配置项」这个缺陷的解药）；
+     * - 字段映射改用 `mapToEntityForWrite()`；
+     * - `status` 在表单没带时沿用库中原值。
+     *
+     * 参数:
+     *   - req: 请求
+     *   - res: 响应
+     */
+    public func editWithEnvBranch(req: HttpRequest, res: HttpResponse): Unit {
+        let body = parseBody(req)
+        if (body.isNone()) {
+            res.status(400).json("{\"errno\":\"40001\",\"errmsg\":\"提交数据格式错误\"}")
+            return
+        }
+        let b = body.getOrThrow()
+
+        // 恢复软删不是写值动作，沿用既有链路
+        let deletedAt = b.get("deleted_at")
+        let isRestore = if (let Some(da) <- deletedAt) {
+            let daStr = da as String
+            if (let Some(s) <- daStr) {
+                s == "0"
+            } else {
+                false
+            }
+        } else {
+            false
+        }
+        if (isRestore) {
+            this.edit(req, res)
+            return
+        }
+
+        let userIdStr = currentUserId(req)
+        let idsVal = b.get("ids")
+        if (let Some(idsRaw) <- idsVal) {
+            let idsStrOpt = idsRaw as String
+            if (let Some(idsStr) <- idsStrOpt) {
+                let idArray = parseIdsArray(idsStr)
+                let updated = ArrayList<ConfigPO>()
+                for (idStr in idArray) {
+                    let entity = mapToEntityForWrite(b)
+                    entity.id = idStr
+                    applyStatusFromExisting(entity, b, idStr)
+                    let result = service.updateWithEnvBranch(idStr, entity, userIdStr)
+                    if (!result.success) {
+                        let reason = result.reason ?? "批量更新失败"
+                        this.respondConfigError(res, result.errno, reason, 403, "40301")
+                        return
+                    }
+                    if (result.data.isSome()) {
+                        updated.add(result.data.getOrThrow())
+                    }
+                }
+                let sb = StringBuilder()
+                sb.append("[")
+                let size = updated.size
+                for (i in 0..size) {
+                    sb.append(updated[i].toJson())
+                    if (i < size - 1) {
+                        sb.append(",")
+                    }
+                }
+                sb.append("]")
+                res.status(200).json(sb.toString())
+                return
+            }
+            res.status(400).json("{\"errno\":\"40002\",\"errmsg\":\"IDs参数格式错误\"}")
+            return
+        }
+
+        let idVal = b.get("id")
+        if (let Some(idRaw) <- idVal) {
+            let idStrOpt = idRaw as String
+            if (let Some(idStr) <- idStrOpt) {
+                let entity = mapToEntityForWrite(b)
+                applyStatusFromExisting(entity, b, idStr)
+                let result = service.updateWithEnvBranch(idStr, entity, userIdStr)
+                if (result.success) {
+                    if (result.data.isSome()) {
+                        res.status(200).json(result.data.getOrThrow().toJson())
+                    } else {
+                        res.status(500).json("{\"errno\":\"50001\",\"errmsg\":\"更新失败\"}")
+                    }
+                } else {
+                    let reason = result.reason ?? "更新失败"
+                    this.respondConfigError(res, result.errno, reason, 403, "40301")
+                }
+                return
+            }
+            res.status(400).json("{\"errno\":\"40002\",\"errmsg\":\"ID参数格式错误\"}")
+            return
+        }
+        this.edit(req, res)
+    }
+
+    /**
+     * 管理页删除（收敛版）—— `env_key` 非空走 Gateway（真删键行 + 软删），为空沿用既有表内 CRUD。
+     *
+     * 参数:
+     *   - req: 请求
+     *   - res: 响应
+     */
+    public func deleteWithEnvBranch(req: HttpRequest, res: HttpResponse): Unit {
+        let body = parseBody(req)
+        if (body.isNone()) {
+            this.delete(req, res)
+            return
+        }
+        let b = body.getOrThrow()
+        let force = parseForce(b.get("force"))
+        let userIdStr = currentUserId(req)
+
+        let idsVal = b.get("ids")
+        if (let Some(idsRaw) <- idsVal) {
+            let idsStrOpt = idsRaw as String
+            if (let Some(idsStr) <- idsStrOpt) {
+                let idArray = parseIdsArray(idsStr)
+                for (idStr in idArray) {
+                    let result = service.deleteWithEnvBranch(idStr, force, userIdStr)
+                    if (!result.success) {
+                        let reason = result.reason ?? "批量删除失败"
+                        this.respondConfigError(res, result.errno, reason, 403, "40301")
+                        return
+                    }
+                }
+                res.status(200).json("{\"desc\":\"删除成功\"}")
+                return
+            }
+            res.status(400).json("{\"errno\":\"40002\",\"errmsg\":\"IDs参数格式错误\"}")
+            return
+        }
+
+        let idVal = b.get("id")
+        if (let Some(idRaw) <- idVal) {
+            let idStrOpt = idRaw as String
+            if (let Some(idStr) <- idStrOpt) {
+                let result = service.deleteWithEnvBranch(idStr, force, userIdStr)
+                if (result.success) {
+                    res.status(200).json("{\"desc\":\"删除成功\"}")
+                } else {
+                    let reason = result.reason ?? "删除失败"
+                    this.respondConfigError(res, result.errno, reason, 403, "40301")
+                }
+                return
+            }
+            res.status(400).json("{\"errno\":\"40002\",\"errmsg\":\"ID参数格式错误\"}")
+            return
+        }
+        this.delete(req, res)
+    }
 
     public func getConfigs(req: HttpRequest, res: HttpResponse): Unit {
         try {
@@ -870,7 +1494,7 @@ public class ConfigController {
                 }
             } else {
                 let reason = result.reason ?? "更新失败"
-                res.status(500).json("{\"errno\":\"50001\",\"errmsg\":\"${reason}\"}")
+                this.respondConfigError(res, result.errno, reason, 500, "50001")
             }
         } catch (e: Exception) {
             res.status(500).json("{\"errno\":\"50000\",\"errmsg\":\"${e.message}\"}")
@@ -938,7 +1562,9 @@ public class ConfigController {
                     res.status(400).json("{\"errno\":\"40001\",\"errmsg\":\"Missing items field\"}")
                     return
             }
-            let result = service.batchUpdateConfigs(items, userIdStr, "api")
+            // 来源标识 `batch` ⇒ `config.write_source` 记 `batch`（T-015 步骤 4）。
+            // 走 Gateway.writeBatch 一次原子提交，不再逐条读改写。
+            let result = service.batchUpdateConfigs(items, userIdStr, "batch")
             if (result.success) {
                 if (result.data.isSome()) {
                     let data = result.data.getOrThrow()
@@ -955,7 +1581,7 @@ public class ConfigController {
                 }
             } else {
                 let reason = result.reason ?? "批量更新失败"
-                res.status(500).json("{\"errno\":\"50001\",\"errmsg\":\"${reason}\"}")
+                this.respondConfigError(res, result.errno, reason, 500, "50001")
             }
         } catch (e: Exception) {
             res.status(500).json("{\"errno\":\"50000\",\"errmsg\":\"${e.message}\"}")
@@ -1055,7 +1681,7 @@ public class ConfigController {
                 res.status(200).json("{\"desc\":\"导入成功\"}")
             } else {
                 let reason = result.reason ?? "导入失败"
-                res.status(500).json("{\"errno\":\"50001\",\"errmsg\":\"${reason}\"}")
+                this.respondConfigError(res, result.errno, reason, 500, "50001")
             }
         } catch (e: Exception) {
             res.status(500).json("{\"errno\":\"50000\",\"errmsg\":\"${e.message}\"}")

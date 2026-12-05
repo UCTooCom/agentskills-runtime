@@ -1,6 +1,6 @@
 # AgentSkills PHP SDK
 
-AgentSkills Runtime 的 PHP SDK - 安装、管理和执行 AI 代理技能，内置运行时支持。
+AgentSkills-runtime 的 PHP SDK - 安装、管理和执行 AI 代理技能，内置运行时支持。
 
 ## 安装
 

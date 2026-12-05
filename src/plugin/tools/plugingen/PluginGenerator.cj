@@ -346,6 +346,11 @@ public class PluginGenerator {
         sb.append("enabled: true\n")
         sb.append("order: 10\n")
         sb.append("autoRestart: true\n")
+        // 轻量化发布（plugin-lightweight / REQ-LW-004）：本插件独有、宿主 bin/ 不提供的
+        // 仓颉依赖包名列表。发布打包时这些依赖的 DLL 会随插件包一起分发；
+        // 留空则由 package_release 自动识别构建产物里宿主没有的 DLL 并随包（见 [LW-AUTO] 日志）。
+        sb.append("# TODO: 独有依赖仓颉包名（宿主 bin/ 已含的依赖不必列出），如 [\"my_sdk\"]\n")
+        sb.append("uniqueDeps: []\n")
         // 空白骨架不连 DB，无法自动得知需要哪些表；此处留空并提示——
         // 一旦本插件开始经 ctx.invoke("host.db", ...) 访问数据，必须补齐，否则调用被拒。
         sb.append("# TODO: 本插件需访问的表（未列入的表 host.db 调用会被宿主拒绝）\n")

@@ -5,9 +5,9 @@ package magic.app.controllers.uctoo.uctoo_user
 
 import magic.app.core.http.{HttpRequest, HttpResponse}
 import magic.app.models.uctoo.{UctooUserPO, UserHasRolesPO}
-import magic.app.services.uctoo.{UctooUserService, LoginLogService, SmsLogService, UserHasRolesService, AgentsService}
+import magic.app.services.uctoo.{UctooUserService, LoginLogService, SmsLogService, UserHasRolesService, AgentsService, AuthorizeUtil, AuthProvider}
 import magic.app.services.aip.AgentAuthService
-import magic.app.utils.auth.{BcryptUtil, AuthorizeUtil, JWTUtil, AuthProvider}
+import magic.app.utils.auth.{BcryptUtil, JWTUtil}
 import magic.log.LogUtils
 import std.time.DateTime
 import std.time.MonoTime
@@ -148,14 +148,15 @@ public class UctooUserAuthController {
             //    已知边界：只覆盖本地口令登录这条路径。OAuth 回调走 302 重定向、没有 JSON 载体，
             //    agent token 无处安放，故不触发（需要时应在回调落地页再补一次显式调用）。
             let tAgent = MonoTime.now()
-            let (agentToken, agentUserId, agentId, agentTtl) = autoLoginMainAgent(loginAccount)
+            let (agentToken, agentUserId, agentId, agentTtl, delegateDefId) = autoLoginMainAgent(loginAccount)
             let msAgent = (MonoTime.now() - tAgent).toMilliseconds()
 
             // 5. 授权登录（建会话 + 签 token + 写回响应）
             let tAuth = MonoTime.now()
             authorizeUtil.authorizeAndEnd(u, req, res, AuthProvider.Local, true,
                 agentAccessToken: agentToken, agentUserId: agentUserId,
-                agentId: agentId, agentTokenTtl: agentTtl)
+                agentId: agentId, agentTokenTtl: agentTtl,
+                delegateOnLogin: !delegateDefId.isEmpty(), delegateDefId: delegateDefId)
             let msAuth = (MonoTime.now() - tAuth).toMilliseconds()
             
             let msTotal = (MonoTime.now() - tStart).toMilliseconds()
@@ -195,9 +196,11 @@ public class UctooUserAuthController {
     ///     响应返回，由前端显式持有。
     ///
     /// @param loginAccount 仅用于日志定位的人类登录名
-    /// @return (agentToken, agentUserId, agentId, ttl)；未签发时 token 为空串
-    private func autoLoginMainAgent(loginAccount: String): (String, String, String, Int64) {
-        let empty: (String, String, String, Int64) = ("", "", "", 0)
+    /// @return (agentToken, agentUserId, agentId, ttl, delegationDefId)
+    ///         shared 策略走旧 D3 路径返回前四项；per_user（默认）只返回第五项 defId，
+    ///         由 authorizeAndEnd 建好会话后签发委托 token（服务端持有，不进登录响应）。
+    private func autoLoginMainAgent(loginAccount: String): (String, String, String, Int64, String) {
+        let empty: (String, String, String, Int64, String) = ("", "", "", 0, "")
         try {
             // 过滤条件写法与 `GET /api/v1/uctoo/agents/main` 逐字一致，保证两处挑中的是同一条
             let mainFilter = "{\"agent_type\":{\"equals\":\"MAIN\"}}"
@@ -214,6 +217,17 @@ public class UctooUserAuthController {
                     "主 agent ${mainAgent.id} 的 status=${st}（期望 1），跳过 agent 自动登录")
                 return empty
             }
+
+            // P1-T15 策略分流：默认 per_user 签发委托（aty=agent_instance，instance_id 按人派生）；
+            // shared 保留旧单例路径（aty=agent_service，系统级/AIP/后台 cron 需要）。
+            // 字段读不到时按默认值 per_user 处理，保证增量 DDL 未执行前也不走危险的共享单例分支。
+            let policy = mainAgent.instantiationPolicy
+            if (policy != "shared") {
+                LogUtils.info("AgentAutoLogin",
+                    "主 agent ${mainAgent.id} policy=${policy}，委托将在会话创建后签发（不下发前端）")
+                return ("", "", "", 0, mainAgent.id)
+            }
+
             let result = AgentAuthService().agentAutoLogin(mainAgent.id)
             if (!result.success) {
                 let failReason = result.reason ?? "未知原因"
@@ -228,8 +242,8 @@ public class UctooUserAuthController {
             let login = result.data.getOrThrow()
             let agentUserId = mainAgent.userId.getOrDefault({ => "" })
             LogUtils.info("AgentAutoLogin",
-                "人类账号 ${loginAccount} 登录成功，主 agent 同步登录：agentId=${mainAgent.id}, agentUserId=${agentUserId}")
-            return (login.accessToken, agentUserId, mainAgent.id, login.expiresIn)
+                "人类账号 ${loginAccount} 登录成功，主 agent 同步登录（shared）：agentId=${mainAgent.id}, agentUserId=${agentUserId}")
+            return (login.accessToken, agentUserId, mainAgent.id, login.expiresIn, "")
         } catch (e: Exception) {
             LogUtils.error("AgentAutoLogin: 主 agent 自动登录异常（不阻断人类登录）: ${e.message}")
             return empty

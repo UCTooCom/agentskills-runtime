@@ -59,6 +59,45 @@ public class JWTUtil {
     }
     
     /**
+     * 生成委托 token（P1-T10 / design §3.1）
+     *
+     * user/session 仍写人类主体与真实会话，委托信息放独立 claim，
+     * 保证刷新路径与 TokenManager 的 u:{userId} 键语义不漂移。
+     * 委托 token 由服务端内部持有，不写入登录响应。
+     */
+    public func generateDelegationToken(
+        userId: String,
+        sessionId: String,
+        delegationId!: String,
+        instanceId!: String,
+        defId!: String,
+        actorType!: String,
+        esc!: String = ""
+    ): String {
+        try {
+            let now = DateTime.now()
+            let expiresAt = now + Duration.second * accessTokenValidity
+            let token = JWT.create()
+                .withClaim("user", userId)
+                .withClaim("session", sessionId)
+                .withClaim("dlg", delegationId)
+                .withClaim("ins", instanceId)
+                .withClaim("def", defId)
+                .withClaim("aty", actorType)
+                .withClaim("esc", esc)
+                .withIssuedAt(now)
+                .withExpiresAt(expiresAt)
+                .sign(Algorithm.HMAC256(secretKey))
+            token
+        } catch (e: Exception) {
+            // 与 generateAccessToken 同口径：签名失败返回空串，由调用方按签发失败处理，
+            // 绝不阻断人类登录。
+            LogUtils.error("generateDelegationToken FAILED-TO-SIGN (returning empty token): ${e.message}")
+            ""
+        }
+    }
+
+    /**
      * 生成refresh_token
      * @param userId 用户ID
      * @param sessionId 会话ID
@@ -112,12 +151,29 @@ public class JWTUtil {
             let sessionId = decoded.getClaim("session").asString()
             let issuedAt = decoded.getIssuedAt()
             let expiresAt = decoded.getExpiresAt()
-            
+
+            // 委托 claims 为可选：老 token 缺这些 claim 时一律返回空串，
+            // 保证老 token 验签行为与刷新路径零变化（design §3.1 / T-10）。
+            let claims = decoded.getClaims()
+            func readClaim(name: String): String {
+                if (let Some(claim) <- claims.get(name)) {
+                    return claim.asString()
+                }
+                return ""
+            }
+
             // 转换时间戳
             let timestamp = dateTimeToTimestamp(issuedAt)
             let expiry = dateTimeToTimestamp(expiresAt)
-            
-            let result = JWTPayload(userId, sessionId, timestamp, expiry)
+
+            let result = JWTPayload(
+                userId, sessionId, timestamp, expiry,
+                delegationId: readClaim("dlg"),
+                instanceId: readClaim("ins"),
+                defId: readClaim("def"),
+                actorType: readClaim("aty"),
+                esc: readClaim("esc")
+            )
             Some<JWTPayload>(result)
         } catch (e: Exception) {
             // v5 实测修复：完整输出 token 格式诊断信息，便于前端定位 token 截断/格式问题（日志 3 处 → 1 处）
@@ -181,11 +237,33 @@ public class JWTPayload {
     public let sessionId: String
     public let timestamp: Int64
     public let expiry: Int64
-    
-    public init(userId: String, sessionId: String, timestamp: Int64, expiry: Int64) {
+    // 委托身份（可选）：老 token 缺 claim 时为空串，下游按 actorType 空串走原 RBAC 路径
+    public let delegationId: String
+    public let instanceId: String
+    public let defId: String
+    public let actorType: String
+    public let esc: String
+
+    // 新增字段全部为带默认值的命名参数，老代码的 4 参构造零改动继续可用
+    public init(
+        userId: String,
+        sessionId: String,
+        timestamp: Int64,
+        expiry: Int64,
+        delegationId!: String = "",
+        instanceId!: String = "",
+        defId!: String = "",
+        actorType!: String = "",
+        esc!: String = ""
+    ) {
         this.userId = userId
         this.sessionId = sessionId
         this.timestamp = timestamp
         this.expiry = expiry
+        this.delegationId = delegationId
+        this.instanceId = instanceId
+        this.defId = defId
+        this.actorType = actorType
+        this.esc = esc
     }
 }

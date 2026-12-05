@@ -548,6 +548,18 @@ public class UctooSessionController {
                 entity.creator = Some<String>(s)
             }
         }
+        if (let Some(delegationId) <- map.get("delegation_id")) {
+            let delegationIdStr = delegationId as String
+            if (let Some(s) <- delegationIdStr) {
+                entity.delegationId = Some<String>(s)
+            }
+        }
+        if (let Some(instanceId) <- map.get("instance_id")) {
+            let instanceIdStr = instanceId as String
+            if (let Some(s) <- instanceIdStr) {
+                entity.instanceId = Some<String>(s)
+            }
+        }
         return entity
     }
 
@@ -577,6 +589,9 @@ public class UctooSessionController {
 
     private func parseIdsArray(idsStr: String): ArrayList<String> {
         let idArray = ArrayList<String>()
+        if (idsStr.isEmpty()) {
+            return idArray
+        }
         try {
             let jsonValue = JsonValue.fromStr(idsStr)
             if (jsonValue is JsonArray) {
@@ -584,7 +599,48 @@ public class UctooSessionController {
                 for (item in arr.getItems()) {
                     if (item is JsonString) {
                         let jsonStr = item.asString()
-                        idArray.add(jsonStr.getValue())
+                        let val = jsonStr.getValue()
+                        if (!val.isEmpty()) {
+                            idArray.add(val)
+                        }
+                    } else if (item is JsonObject) {
+                        let obj = item.asObject()
+                        if (let Some(idsObj) <- obj.get("ids")) {
+                            if (idsObj is JsonArray) {
+                                let idsArr = idsObj.asArray()
+                                for (subItem in idsArr.getItems()) {
+                                    if (subItem is JsonString) {
+                                        let jsonStr = subItem.asString()
+                                        let val = jsonStr.getValue()
+                                        if (!val.isEmpty()) {
+                                            idArray.add(val)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            } else if (jsonValue is JsonObject) {
+                let obj = jsonValue.asObject()
+                if (let Some(idsVal) <- obj.get("ids")) {
+                    if (idsVal is JsonArray) {
+                        let idsArr = idsVal.asArray()
+                        for (item in idsArr.getItems()) {
+                            if (item is JsonString) {
+                                let jsonStr = item.asString()
+                                let val = jsonStr.getValue()
+                                if (!val.isEmpty()) {
+                                    idArray.add(val)
+                                }
+                            }
+                        }
+                    } else if (idsVal is JsonString) {
+                        let jsonStr = idsVal.asString()
+                        let val = jsonStr.getValue()
+                        if (!val.isEmpty()) {
+                            idArray.add(val)
+                        }
                     }
                 }
             }
@@ -592,7 +648,7 @@ public class UctooSessionController {
             let parts = idsStr.split(",")
             for (part in parts) {
                 let trimmed = part.trimAscii()
-                if (!trimmed.isEmpty()) {
+                if (!trimmed.isEmpty() && trimmed != "[" && trimmed != "]" && trimmed != "{" && trimmed != "}") {
                     idArray.add(trimmed)
                 }
             }
@@ -624,7 +680,7 @@ public class UctooSessionController {
             // 构建CSV内容
             let sb = StringBuilder()
             // 写入CSV头部
-            sb.append("user_id,valid,created_at,updated_at,user_agent,ip,auth_provider,id,deleted_at,creator\n")
+            sb.append("user_id,valid,created_at,updated_at,user_agent,ip,auth_provider,id,deleted_at,creator,delegation_id,instance_id\n")
 
             // 写入数据行
             for (entity in entities) {
@@ -640,6 +696,8 @@ public class UctooSessionController {
                 sb.append("\"" + "${entity.id}" + ",")
                 sb.append(if (let Some(v) <- entity.deletedAt) { "\"" + v.toString() + "\"," } else { "" })
                 sb.append(if (let Some(v) <- entity.creator) { "\"" + v + "\"," } else { "" })
+                sb.append(if (let Some(v) <- entity.delegationId) { "\"" + v + "\"," } else { "" })
+                sb.append(if (let Some(v) <- entity.instanceId) { "\"" + v + "\"," } else { "" })
                 sb.append("\n")
             }
 

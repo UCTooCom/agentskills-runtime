@@ -266,7 +266,7 @@ public class ToolCLI {
      */
     private func printUsage(): Unit {
         Console.stdOut.writeln("╔══════════════════════════════════════════════════════════════════════════════╗")
-        Console.stdOut.writeln("║                    AgentSkills Runtime CLI                                     ║")
+        Console.stdOut.writeln("║                    AgentSkills-runtime CLI                                     ║")
         Console.stdOut.writeln("╚══════════════════════════════════════════════════════════════════════════════╝")
         Console.stdOut.writeln()
         Console.stdOut.writeln("Usage:")

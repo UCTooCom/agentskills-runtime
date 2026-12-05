@@ -265,7 +265,7 @@ env:
   SDD_SKILL_ROOT: ""
   SDD_SCRIPTS_DIR: ""
   SDD_PYTHON: ""
-# 复用表 5 张 + 本工程新增 2 张；新增范围严格受 spec.md §6.7 约束，不得再扩张
+# 复用表 5 张 + 本工程新增 2 张；新增范围遵循 spec.md §6.7「复用优先」，确需新增时须论证复用不成立
 tableWhitelist:
   - agent_tasks          # SDD 工程实例（权威态）
   - agent_contexts       # 阶段检查点（新增 task_id 列，按次隔离）
@@ -737,7 +737,7 @@ resolveAgent(agentName, currentSkill):
 
 ## 2.10 派单结果契约校验与派生成本账本设计（对应 REQ-SDD-012）
 
-> 两条增强均建在 §2.7 的派单链路之上：校验器插在「子 agent 回传 → 写 `output_json`」之间；成本账本沿用同一次派单记录。二者共用 `sub_agent_invocations` 一行，不新增表、不向既有表加列（§6.7 限量不变）。
+> 两条增强均建在 §2.7 的派单链路之上：校验器插在「子 agent 回传 → 写 `output_json`」之间；成本账本沿用同一次派单记录。二者共用 `sub_agent_invocations` 一行，不新增表、不向既有表加列（遵循 §6.7 复用优先）。
 
 ### 2.10.1 为什么需要（相对业界基线的增量）
 

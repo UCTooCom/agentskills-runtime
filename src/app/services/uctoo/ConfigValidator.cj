@@ -25,6 +25,18 @@ public class ValidationResult {
     }
 }
 
+/**
+ * 配置值校验器。
+ *
+ * ## 失败消息为何一律不带值（T-007 步骤 6）
+ *
+ * 本类的失败消息会被写进 `sync_log.error_detail` 或返回给调用方。
+ * 校验器**拿不到键名**，因此无法按 `SensitiveKeyRule` 判定「这个键是否敏感」
+ * 再决定掩码与否 —— 唯一安全的口径是**一律不带值**。
+ *
+ * 规则边界（如端口范围 `1-65535`）可以保留：那是 `validation_rule` 里的规则本身，
+ * 不是配置真值。
+ */
 public class ConfigValidator {
     public init() {}
 
@@ -59,7 +71,7 @@ public class ConfigValidator {
             Int32.parse(value)
             ValidationResult.ok()
         } catch (e: Exception) {
-            ValidationResult.fail("Invalid integer value: ${value}")
+            ValidationResult.fail("Invalid integer value")
         }
     }
 
@@ -71,7 +83,7 @@ public class ConfigValidator {
         if (lower == "true" || lower == "false" || lower == "1" || lower == "0") {
             ValidationResult.ok()
         } else {
-            ValidationResult.fail("Invalid boolean value: ${value}, expected true/false or 1/0")
+            ValidationResult.fail("Invalid boolean value, expected true/false or 1/0")
         }
     }
 
@@ -82,7 +94,7 @@ public class ConfigValidator {
         if (value.startsWith("http://") || value.startsWith("https://") || value.startsWith("ws://") || value.startsWith("wss://")) {
             ValidationResult.ok()
         } else {
-            ValidationResult.fail("Invalid URL format: ${value}")
+            ValidationResult.fail("Invalid URL format")
         }
     }
 
@@ -101,7 +113,7 @@ public class ConfigValidator {
         if (value.startsWith("{") || value.startsWith("[")) {
             ValidationResult.ok()
         } else {
-            ValidationResult.fail("Invalid JSON format: ${value}")
+            ValidationResult.fail("Invalid JSON format")
         }
     }
 
@@ -141,11 +153,11 @@ public class ConfigValidator {
                 try {
                     let port = Int32.parse(value)
                     if (port < minPort || port > maxPort) {
-                        return ValidationResult.fail("Port ${value} out of range ${minPort}-${maxPort}")
+                        return ValidationResult.fail("Port value out of range ${minPort}-${maxPort}")
                     }
                     ValidationResult.ok()
                 } catch (e: Exception) {
-                    ValidationResult.fail("Invalid port number: ${value}")
+                    ValidationResult.fail("Invalid port number")
                 }
             } catch (e: Exception) {
                 ValidationResult.ok()

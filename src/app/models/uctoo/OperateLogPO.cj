@@ -55,6 +55,15 @@ public class OperateLogPO {
         @ORMField['deleted_at']
     public var deletedAt: Option<DateTime> = None<DateTime>
 
+        @ORMField['agent_instance_id']
+    public var agentInstanceId: Option<String> = None<String>
+
+        @ORMField['delegation_id']
+    public var delegationId: Option<String> = None<String>
+
+        @ORMField['actor_type']
+    public var actorType: Option<String> = None<String>
+
     public init() {}
 
     public init(
@@ -68,7 +77,10 @@ public class OperateLogPO {
                 creator: Option<String>,
                 createdAt: DateTime,
                 updatedAt: DateTime,
-                deletedAt: Option<DateTime>
+                deletedAt: Option<DateTime>,
+                agentInstanceId: Option<String>,
+                delegationId: Option<String>,
+                actorType: Option<String>
     ) {
                 this.id = id
                 this.module = module
@@ -81,6 +93,9 @@ public class OperateLogPO {
                 this.createdAt = createdAt
                 this.updatedAt = updatedAt
                 this.deletedAt = deletedAt
+                this.agentInstanceId = agentInstanceId
+                this.delegationId = delegationId
+                this.actorType = actorType
     }
 
     /// 序列化为 JsonValue
@@ -97,6 +112,9 @@ public class OperateLogPO {
         map.add("created_at", this.createdAt.toJsonValue())
         map.add("updated_at", this.updatedAt.toJsonValue())
         map.add("deleted_at", optionToJsonValue(this.deletedAt))
+        map.add("agent_instance_id", optionToJsonValue(this.agentInstanceId))
+        map.add("delegation_id", optionToJsonValue(this.delegationId))
+        map.add("actor_type", optionToJsonValue(this.actorType))
         return JsonObject(map)
     }
 

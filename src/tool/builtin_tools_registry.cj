@@ -4,15 +4,18 @@
 package magic.tool
 
 import magic.core.tool.ToolManager
+import magic.core.AgentSessionContext
 import magic.log.LogUtils
 
 public class BuiltinToolsRegistry {
     public static let VERSION = "1.0.0"
 
-    public static func registerAll(toolManager: ToolManager): Unit {
+    /// `sessionContext` 为命名可选参数：老调用方零改动；WebMCP 链路传入 per-agent 上下文，
+    /// 使 HttpTool 能按实例取 token 键（v1.4 键源分离）。
+    public static func registerAll(toolManager: ToolManager, sessionContext!: ?AgentSessionContext = None): Unit {
         LogUtils.info("[BuiltinToolsRegistry] Registering all builtin tools...")
         
-        registerHttpTools(toolManager)
+        registerHttpTools(toolManager, sessionContext: sessionContext)
         registerFileTools(toolManager)
         registerWebTools(toolManager)
         registerVisionTools(toolManager)
@@ -55,8 +58,8 @@ public class BuiltinToolsRegistry {
         LogUtils.info("[BuiltinToolsRegistry] File tools registered")
     }
 
-    public static func registerHttpTools(toolManager: ToolManager): Unit {
-        toolManager.addTool(HttpTool())
+    public static func registerHttpTools(toolManager: ToolManager, sessionContext!: ?AgentSessionContext = None): Unit {
+        toolManager.addTool(HttpTool(sessionContext: sessionContext))
         LogUtils.info("[BuiltinToolsRegistry] Registered: HttpTool")
         
         LogUtils.info("[BuiltinToolsRegistry] HTTP tools registered")

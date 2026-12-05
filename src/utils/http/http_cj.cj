@@ -43,16 +43,30 @@ private func prepareHttpRequest(method: String,
                                 header: HashMap<String, String>,
                                 body: Option<JsonObject>): HttpRequest {
     let rb = HttpRequestBuilder().withUrl(url)
-    if (let Some(b) <- body) {
-        rb.withJson(b.toJsonString())
-    }
     if (method == "POST") {
         rb.post()
     } else if (method == "GET") {
         rb.get()
     }
+    // http_lib 的 HttpRequestBuilder.withHeader() 底层是 HttpHeaders.add（同名追加），
+    // withJson() 底层却是 HttpHeaders.set（同名覆盖）。旧实现先 withJson 设好
+    // Content-Type / Content-Length，再遍历业务头把 Content-Type 追加一遍，
+    // toBytes() 会把多值展开成两行，实际发出的请求带两条
+    // "Content-Type: application/json"。
+    // 网关按 RFC 7230 合并重复头后得到 "application/json, application/json"，
+    // DeepSeek 严格校验不通过 → 415 `Expected request with Content-Type: application/json`；
+    // 请求体较大、分次写入时服务器读到重复头即提前断连 → TLS write 10054。
+    // 因此有 body 时由 withJson 独家负责这两个单值头，业务头里的同名字段跳过。
+    let hasBody = body.isSome()
     for ((k, v) in header) {
-        rb.withHeader(k, v)
+        let lowerKey = k.toAsciiLower()
+        let skip = hasBody && (lowerKey == "content-type" || lowerKey == "content-length")
+        if (!skip) {
+            rb.withHeader(k, v)
+        }
+    }
+    if (let Some(b) <- body) {
+        rb.withJson(b.toJsonString())
     }
     return rb.build()
 }

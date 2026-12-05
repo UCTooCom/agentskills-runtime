@@ -325,3 +325,137 @@ interface ToolCallTransport {
 | T-006 后端会话管理 | 进行中 | 本工程不涉及，保持 |
 | T-007 集成测试与验证 | 待开始 | **由本工程完成**（含验收 Demo） |
 | T-009 用户认证机制集成 | 待开始 | 本工程依赖，需先完成 |
+
+---
+
+## 7. 2026-11-23 设计迭代：B 方案前置断点与 PC 零插件接线
+
+### 7.1 决策 1（方案 B）的前置条件修正
+
+`design.md §决策1` 采用方案 B（复用 MCP 传输下推 tool_call）。2026-11-23 验证发现：
+**方案 B 的后端（WebMCPProtocol tools/register + FrontendToolRegistry + addFrontendTool）已完整实现，
+但前端上报源头 `createMcpServer()` 从未在主应用启动链调用**，导致 `tools/register` 从未发出、
+agent 工具清单无页面工具。这是对原设计"前端工具已上报"这一隐含前提的修正。
+
+新增前置任务（B 方案成立的必要条件）：
+1. `main.ts` 或 `App.vue` onMounted 增加 `await createMcpServer()`；
+2. `client.connect({agent:true, builtin:true, clientTransport})` 使用与 server 配对的 transport；
+3. 验证：`tools/register` 日志出现 + `tools/list` 返回数 >75 且含 `query-entity-list`。
+
+### 7.2 PC 客户端零插件接线（新增设计方向）
+
+用户诉求"只装 PC 客户端不装扩展"。设计要点（详见 research §7.2）：
+- Electron 内嵌 web-admin 已自带 polyfill（`main.ts:20 initializeBuiltinWebMCP()`）与登录态；
+- CLI 默认 CDP 独立实例（`~/.webmcp_chrome_profile`）是浏览器靶子错，需改为连 PC 内嵌页的 CDP 端口
+  （`WEBMCP_CDP_PORT`，browser.ts 已支持）；
+- iframe 非独立 CDP target，可能需升级 `WebContentsView`/`BrowserView`；
+- **关键**：无论 A/B/C 哪条路径，7.1 的 `createMcpServer()` → `tools/register` 上报链都是共性前置，必须先修。
+
+### 7.3 护栏（cli_tool.cj / browser_tool.cj）按模式区分
+
+现护栏 `cli_tool.cj:100` / `browser_tool.cj:67` 对同源 app URL 一律拒绝并提示 `navigate_url`。
+在 CDP 独立浏览器模式下这是"堵死路却没开活路"（独立浏览器里没有 navigate_url）。
+修复上报链后如走 B（agent 直调页面工具）则护栏保留；如走 A（PC 内嵌页 CDP）需按模式/来源区分放行。
+
+---
+
+## 8. 2026-11-23 第二轮设计修正：以 document.modelContext 为上报源（T-016）
+
+### 8.1 设计决策
+
+| 决策 | 内容 | 理由 |
+|---|---|---|
+| D8-1 | 上报源改为 `document.modelContext.getTools()/listTools()`，`mcp-servers` Map 仅补 route | `tool-executor.ts:findDescriptor()` 只从 modelContext 查工具；Map 中的工具后端下发后前端无法执行 |
+| D8-2 | `createMcpServer()` 改为非阻塞后台补全，禁止挡在 `reportFrontendTools()` 前 | 本轮实测 `tools/register` 0 次；await 挂起不会走 catch，比"抛错有兜底"更危险 |
+| D8-3 | 登录态变化重报 | 09:23:27 页面首载 `No token`，此时上报无效；登录后必须重发 |
+| D8-4 | 监听 modelContext `toolschanged`（300ms 防抖）重报 | entity-table 的 `query-entity-list` 在路由挂载时才注册 |
+| D8-5 | inputSchema 归一化为 JSON Schema；polyfill 的 JSON 字符串先 parse，Zod 形状降级空 schema | 后端 `FrontendToolDefinition.inputSchema` 必须是 JsonObject；避免把 Zod `_def` 图序列化进请求 |
+
+### 8.2 关键实现点（App.vue）
+
+- `normalizeToolSchema(raw)`：字符串先 `JSON.parse`；无 `type` 的对象（Zod 形状）降级为
+  `{type:'object', properties:{}, additionalProperties:true}`；保留 required/items/enum/description。
+- `collectReportableTools()`：Map 先入 → modelContext 按 name 覆盖并补 route；返回 `{tools, sources}`。
+- `reportFrontendTools(reason)`：每次打印 reason、工具数、来源、sid 前 8 位；打印响应状态与响应体前 300 字。
+- 兼容 `useWebmcpChatRuntime.ensureSession()` 的旧上报路径：它仍读 Map，Map 由后台 `createMcpServer()` 填充，两者可共存。
+
+### 8.3 验收口径
+
+与 `spec.md §11.3` 一致。**已构建并实测通过**（2026-11-23 21:41 日志），详见 `research.md §9`。
+
+---
+
+## 9. T-017：tool_call 下行桥（断点 2 的最终接线）
+
+### 9.1 设计决策
+
+| 编号 | 决策 | 理由 |
+|---|---|---|
+| D9-1 | 复用 `/events` 订阅，不恢复 `/sse` | 本轮日志 49 次 `/events` 订阅、0 次 `/sse`；新增长连接会重演 v19 连接池争用 |
+| D9-2 | 新增统一桥 `webmcp/tool-call-bridge.ts`，两个 `/events` 消费端都接入 | 无法预先保证每轮聊天走 EventSource 还是 fetch 流；桥内 callId 去重保证只执行一次 |
+| D9-3 | 只接 `tool_call`，不碰 `tool-call-start/end` | 后者是 SSEEventBridge 的 UI 展示帧，toolCallId 不同，不参与 /tool-result 闭环 |
+| D9-4 | 执行仍走既有 `tool-executor.ts` → `document.modelContext.executeTool` | T-016 的上报源与执行源保持一致，避免再次出现"上报了但执行端找不到描述符" |
+| D9-5 | 桥接层打印 callId/toolName，执行器打印开始/回传 | 本轮 4 次超时全靠后端日志反推；前端必须留下可核对的证据 |
+
+### 9.2 改动文件
+
+- `apps/web-admin/src/webmcp/tool-call-bridge.ts`（新增）：`dispatchBackendToolCall(payload)`，
+  校验 callId/toolName → 有界 Set（1000）去重 → `window.postMessage({type:'next-sdk:tool-call', ...})`。
+- `apps/web-admin/src/webmcp/tool-executor.ts`：导出消息类型常量 `TOOL_CALL_MSG_TYPE` /
+  `TOOL_RESPONSE_MSG_TYPE`；执行开始与结果回传各补一条 console.info。
+- `apps/web-admin/src/composables/useLrtEvent.ts`：EventSource 增加 `tool_call` 监听，转交桥。
+- `apps/web-admin/src/lib/webmcp-sdk/packages/next-remoter/src/composable/eventStream.ts`：
+  在 lrtOnly 过滤**之前**处理 `tool_call` 并 `continue`，不污染 chat chunk 翻译与终态判定。
+- `apps/web-admin/src/App.vue`：旧 `/sse` 的 `tool_call` 处理器改走同一桥（防将来双通道重复投递）。
+
+### 9.3 时序
+
+```
+agent 选择页面工具
+  → WebMCPToolHelper.pushMessage(sid, "tool_call", {callId, toolName, arguments, route})
+  → SSEConnectionManager → /events（useLrtEvent / eventStream 任一条在线）
+  → tool-call-bridge（callId 去重）→ window 'next-sdk:tool-call'
+  → tool-executor：document.modelContext.getTools() 找 descriptor → executeTool
+  → window 'next-sdk:tool-response' → App.vue:handleToolResponse
+  → POST /api/v1/uctoo/webmcp/tool-result {callId, result}
+  → PendingToolCallManager.handleResult → agent 拿到结果继续推理
+```
+
+### 9.4 闸口
+
+T-017 已编码 + 静态语法校验通过，**未构建、未实测**；按约定交用户在独立 cmd 执行 `pnpm build:web`。
+验收口径见 `spec.md §12.3`。若仍超时，下一步取证点是浏览器控制台是否出现桥接日志：
+有桥接日志无执行日志 → 查 descriptor 是否存在；两者都有但无 `/tool-result` → 查 `handleToolResponse` 的 AGENT_URL。
+
+---
+
+## 10. T-018：重报时机与工具契约补齐
+
+### 10.1 设计决策
+
+| 编号 | 决策 | 理由 |
+|---|---|---|
+| D10-1 | 主 context 监听 `toolchange`，testingShim 监听 `toolschanged`，300ms 防抖 | polyfill 只在主 context 发前者、testingShim 发后者；双监听互不遗漏 |
+| D10-2 | 追加路由变化兜底重报 | 事件竞态或页面未派发时仍能覆盖切换路由后的新工具 |
+| D10-3 | 清理句柄移到 setup 顶层 `onBeforeUnmount` | 原代码在 `onMounted` 回调里注册生命周期钩子，脱离 setup 上下文不可靠 |
+| D10-4 | crontab 工具补 `name_contains` 与真实数据返回 | 用户语义是"包含"，且 agent 需要数据才能回答；原实现只回页码 |
+| D10-5 | `navigate_url` 命中 404 时 `flushRouter()` 后重试一次 | 动态菜单路由与 catch-all 竞争；用户从菜单打开同路由正常 |
+| D10-6 | 技能文案补 v4 分页路径 | 避免 agent 用 `?limit=&page=` 探测后误判后端未注册 |
+
+### 10.2 改动文件
+
+- `apps/web-admin/src/App.vue`：双事件监听 + 路由兜底 + 顶层清理；`navigate_url` 404 重试与最终路径回显。
+- `apps/web-admin/src/views/database/uctoo/crontab/components/crontab-table.vue`：
+  `name_contains` → `operator:'contains'`；等待表格加载后返回行数据与 total；补 `tools` 元数据。
+- `apps/web-admin/src/skills/uctoo-operator/SKILL.md`：v4 CRUD 分页 URL 形状说明。
+- 六份工程文档：本轮证据、决策与验收清单。
+
+### 10.3 闸口
+
+T-018 **已实测通过并关闭**（2026-11-24）：用户重编 web 后，Chrome/Edge、管理员/普通用户
+均可正确通过 WebMCP 操作 web 应用。B 方案全链路闭环。
+
+同批修复了阻断实测的 web 白屏：路由模块循环依赖（`router/index → constant → 布局 → store → router`）
+使 Rollup 把 `constant` 的定义排到 `createRouter` 之后，运行时 `...constant` 触发 TDZ。
+`constant.ts` 的 `DefaultLayout` 与 `aibuilder.ts` 的 `PublicLayout` 改为异步组件断环。
+若后续再出现白屏且报 `constant` 未初始化，先检查是否有人把这两个布局改回同步 import。

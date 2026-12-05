@@ -269,7 +269,7 @@ resolve(requestCtx) :
 | GET | `/api/v1/uctoo/llm_channel/health` | 健康总览 |
 | GET | `/api/v1/uctoo/llm_channel/audit` | 变更审计 |
 | POST | `/api/v1/uctoo/llm_channel/reload` | 手动触发注册表刷新（救急） |
-| GET | `/api/v1/uctoo/llm_channel/catalog` | **用户面（REQ-DMC-021）**：普通用户可读的通道目录——仅 `enabled` 且 `scopes` 含 `"user"` 的通道；只含 code / 显示名 / 图标 / 能力标签 / 倍率标签（可空）；**不含** base_url / secret_ref / 健康 / 审计等管理字段。独立权限节点，与管理 API 的 RBAC 分离 |
+| GET | `/api/v1/uctoo/llm_channel/catalog` | **用户面（REQ-DMC-021）**：普通用户可读的通道目录——V8 起返回全部用户可见通道并带 `status`；2026-11-28 起**原字段返回 `health` / `probe_at`**（UMI 同构健康快照，供状态灯与 detail 提示）；**不含** base_url / secret_ref / api_key / config / 审计等连接与密钥类管理字段。独立权限节点，与管理 API 的 RBAC 分离 |
 
 **请求级通道指定（用户切换的 runtime 落点）**：聊天请求（`webmcp/mcp` 的 completion / stream 参数）支持显式携带 `model: "<channel>:<modelId>"`；`WebMCPProtocol` 解析优先级 = **请求级显式指定 > Agent `def.model` > 全局默认**。该改造与 T010（`_chatModel` 单例 → 请求边界解析）是同一处落点；语义仍走 `parseModel` 严格校验（`provider:model` 必须显式，不猜通道、不改写）。切换只影响后续请求，进行中流式会话按 drain 语义完成（REQ-DMC-004）。
 
@@ -312,7 +312,7 @@ resolve(requestCtx) :
 
 ### 9.2 Web 聊天入口文件地图与二次开发注意事项
 
-> 落地复盘（2026-10-06）：T037 的通道选择器在 `/chat` 路由页（`views/chat/index.vue` 的 `ChatRemoter` 已接 `channel-catalog`）可见，但用户实际最常用的**全局浮动抽屉**（`App.vue` 的 `TinyRemoter`）看不到——因为只给全局抽屉传了 `:llm-config`（单数），没传 `:llm-configs`（复数）。`TinyRobotChat.vue:68` 的 `v-if="llmConfigsRef && llmConfigsRef.length > 0"` 因此恒假，选择器静默不渲染。dist 里其实已含选择器代码，是**接线漏了不是没构建**。**V8（2026-10-06 同日）进一步改为**：切换器恒显（去掉 `length>0` 门控，目录为空显示「暂无可用通道」），且 `catalog` 不再过滤 `status`——返回全部用户可见通道并带 `status`，前端用绿点（enabled）/红点（degraded·disabled）标识可用性。下文是改聊天代码前的定位地图，避免再改错入口。
+> 落地复盘（2026-10-06）：T037 的通道选择器在 `/chat` 路由页（`views/chat/index.vue` 的 `ChatRemoter` 已接 `channel-catalog`）可见，但用户实际最常用的**全局浮动抽屉**（`App.vue` 的 `TinyRemoter`）看不到——因为只给全局抽屉传了 `:llm-config`（单数），没传 `:llm-configs`（复数）。`TinyRobotChat.vue:68` 的 `v-if="llmConfigsRef && llmConfigsRef.length > 0"` 因此恒假，选择器静默不渲染。dist 里其实已含选择器代码，是**接线漏了不是没构建**。**V8（2026-10-06 同日）进一步改为**：切换器恒显（去掉 `length>0` 门控，目录为空显示「暂无可用通道」），且 `catalog` 不再过滤 `status`——返回全部用户可见通道并带 `status`，前端用绿点（enabled）/红点（degraded·disabled）标识可用性。**2026-11-28 修订**：仅用 `status` 判绿灯会把「配置启用」误报成「当前可用」（PC 安装环境 deepseek 密钥为空仍绿灯）；改为 catalog 原字段返回后端 `health`/`probe_at`，前端按 `status=enabled && health 成功` 判灯，detail 直接展示。下文是改聊天代码前的定位地图，避免再改错入口。
 
 #### 9.2.1 文件地图（改之前先认准文件）
 
@@ -331,8 +331,8 @@ resolve(requestCtx) :
 1. **双入口必须同步改**：涉及「通道选择器显示/行为/记忆」的改动要同时落在 `App.vue` 与 `views/chat/index.vue`，只改一个两入口表现会分裂（T037 教训）。
 2. **通道选择器靠 `llm-configs`（复数）驱动，不是 `llm-config`（单数）**：`TinyRobotChat.vue:68` 的 `v-if` 只要有 `llmConfigsRef`（prop 已传入）就渲染，**不再要求数组非空**（V8 起恒显）；只传单数 prop 时按钮**静默消失、无报错**（最隐蔽的坑）。`App.vue` 需 `:llm-config` 且 `:llm-configs`；`views/chat` 需 `:channel-catalog`。
 3. **model id 严格用 `"<code>:<modelId>"`**：`llmConfigs` 的 `id`/`model` 必须拼 `${c.code}:${c.default_model}`，与 T036 严格语义一致（不补前缀、不猜通道）。拼错 → 后端 `parseModel` 直接拒。
-4. **前端只消费只读 `catalog` 目录 API，绝不用 `llm_channel` 管理 API 喂选择器**：管理 API 含 `base_url`/`secret_ref`/`health` 且普通用户无权限；目录已裁剪，直接 `getChannelCatalog()`。
-5. **用户可见通道由后端决定**：选择器渲染 `catalog` 返回的全部用户可见项（`scopes` 含 `"global"`/`"user"`，V8 起**含所有 `status`**），每条带 `status` 用绿点（enabled）/红点（degraded·disabled）标识可用性；前端不要自己再过滤或硬编码；想调可见性 → 改后端 `scopes`，想调红绿 → 改后端 `status`（或修探针）。
+4. **前端只消费只读 `catalog` 目录 API，绝不用 `llm_channel` 管理 API 喂选择器**：管理 API 含 `base_url`/`secret_ref`/`config` 且普通用户无权限；目录已裁剪（连接与密钥类字段不出网，但 UMI 同构的 `health`/`probe_at` 会返回），直接 `getChannelCatalog()`。
+5. **用户可见通道与健康状态由后端决定**：选择器渲染 `catalog` 返回的全部用户可见项（`scopes` 含 `"global"`/`"user"`，V8 起**含所有 `status`**）；2026-11-28 起绿灯判定改为 `status=enabled` **且** `health` 快照成功（兼容三枪 `chat/stream/tools` 结构），`health.detail` / `checked_at` 直接作为 tooltip 文案。前端不要自己造状态映射或硬编码；想调可见性 → 改后端 `scopes`，想调健康 → 让后端把 `health` 写准（含空密钥/缺 model 的失败快照）。
 6. **别动 `TinyRobotChat.vue` / `TinyRemoter` 内部**（在 `lib/webmcp-sdk`，属 vendored SDK）。接线逻辑写在 `App.vue` 与 `views/chat/index.vue`；只有确需改 SDK 交互才碰，且改动影响全工程所有 `TinyRemoter` 用法。
 7. **改完必须 `npm run build` + 跑 `scripts/check-vue-refs.cjs`**：仅凭「dist 里有相关字符串」不能证明接线正确（T037 的 dist 已含选择器代码却不渲染）。
 

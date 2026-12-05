@@ -98,6 +98,10 @@ public class SddOrchestrationController {
      * `stage=code` 时**不派生子 agent**：由主 agent 加载编程技能后按 SOP 执行，
      * 因此 `agent_id`（主 agent 定义 id）对该步是**必需**的，缺失时编排服务显式失败。
      *
+     * `stage=spec|design|task` 同样由主 agent 直执行（读 `prompts/<stage>.md` + 契约校验）：
+     * `agent_id`（主 agent 定义 id）对该步**必需**，缺失时本控制器直接返回 400
+     * （三份文档子 agent 声明已下线，不再回退派生）。
+     *
      * 子 agent 缺失时编排服务**立即失败并返回 success=false**，此处不做任何降级。
      */
     public func runStage(req: HttpRequest, res: HttpResponse): Unit {
@@ -126,6 +130,14 @@ public class SddOrchestrationController {
             // 阶段白名单只认 SddOrchestrationService.STAGES 一处定义
             if (!SddOrchestrationController.isKnownStage(stage)) {
                 res.status(400).json("{\"errno\":\"40002\",\"errmsg\":\"未知阶段 '${stage}'\"}")
+                return
+            }
+            // 文档步（spec/design/task）已切换为主 agent 直执行：缺 agent_id 直接 400，
+            // 不给"回退派生子 agent"的模糊失败（三份文档 agent 声明已下线）。
+            if (SddOrchestrationService.isDocDirectStage(stage)
+                && SddOrchestrationService.directDocStagesEnabled()
+                && SddOrchestrationController.strField(obj, "agent_id").isEmpty()) {
+                res.status(400).json("{\"errno\":\"40002\",\"errmsg\":\"stage '${stage}' 已切换为主 agent 直执行，请在请求体或调度 parameters 中提供 agent_id（主 agent 定义 id）\"}")
                 return
             }
 
@@ -176,7 +188,8 @@ public class SddOrchestrationController {
      * 响应体：`{crontab_id, feature_name, async}` —— 进度另用 `status` 查询。
      *
      * `agent_id` / `language` 会原样写进调度行 parameters：跑到 code 步时要用
-     * （主 agent 直执行，不派生编码子 agent），没传会导致该步失败并提示。
+     * （主 agent 直执行，不派生编码子 agent）；spec/design/task 直执行时也必须提供
+     * `agent_id`（显式点名这三步且缺失时本接口直接 400）。没传会导致 code 步失败并提示。
      *
      * `stage`（可选）= **指定阶段执行**：前面几步已确认时传 `"code"` 就只跑编码这一步，
      * 跑完停在当前闸口等人工决策，不再自动往下推。不给 stage 则按
@@ -200,6 +213,16 @@ public class SddOrchestrationController {
             }
             if (question.isEmpty()) {
                 res.status(400).json("{\"errno\":\"40002\",\"errmsg\":\"缺少 question 参数（子 agent 的全部上下文靠它传递）\"}")
+                return
+            }
+            // 显式点名文档步时，与同步 run-stage 同口径：缺 agent_id 直接 400。
+            // 未点名 stage（按 current_stage 自动推进）时不做预判，交由执行器在文档步显式失败并提示。
+            let explicitStage = SddOrchestrationController.strField(obj, "stage")
+            if (!explicitStage.isEmpty()
+                && SddOrchestrationService.isDocDirectStage(explicitStage)
+                && SddOrchestrationService.directDocStagesEnabled()
+                && SddOrchestrationController.strField(obj, "agent_id").isEmpty()) {
+                res.status(400).json("{\"errno\":\"40002\",\"errmsg\":\"stage '${explicitStage}' 已切换为主 agent 直执行，请在请求体或调度 parameters 中提供 agent_id（主 agent 定义 id）\"}")
                 return
             }
 

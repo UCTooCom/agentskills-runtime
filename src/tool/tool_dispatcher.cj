@@ -21,15 +21,23 @@ public class ToolDispatcher {
     private let toolManager: ToolManager
     private let permissionChecker: PermissionChecker
     private let auditService: AuditProvider
-    
+    /**
+     * P3-T28：agent 能力交集闸门（依赖注入，避免 magic.tool → magic.app 反向依赖）。
+     * 为 None 时不启用工具级交集判定（兼容旧装配）。
+     */
+    private let agentCapabilityProvider: Option<AgentCapabilityProvider>
+
     public init(
         toolManager: ToolManager,
         permissionProvider: PermissionProvider,
-        auditService: AuditProvider
+        auditService: AuditProvider,
+        // 仓颉可选参数须写成 name!: T = default，调用时用命名实参（不带 !）
+        agentCapabilityProvider!: Option<AgentCapabilityProvider> = None<AgentCapabilityProvider>
     ) {
         this.toolManager = toolManager
         this.permissionChecker = PermissionChecker(permissionProvider)
         this.auditService = auditService
+        this.agentCapabilityProvider = agentCapabilityProvider
     }
     
     /**
@@ -112,6 +120,15 @@ public class ToolDispatcher {
             if (!permissionResult.allowed) {
                 LogUtils.info("[ToolDispatcher] Permission denied: ${permissionResult.reason}")
                 return buildErrorResponse(permissionResult.reason)
+            }
+
+            // 1.5 P3-T28：agent 能力交集判定（仅 agent_instance 主体生效；
+            //     人类 / agent_service 由实现方直接放行，行为不变）
+            if (let Some(provider) <- this.agentCapabilityProvider) {
+                if (!provider.checkToolCapability(userId, toolName)) {
+                    LogUtils.info("[ToolDispatcher] Tool denied by agent capability intersection: ${toolName}")
+                    return buildErrorResponse("Tool denied by capability intersection: ${toolName}")
+                }
             }
             
             // 2. 检查是否需要二次确认
@@ -279,7 +296,15 @@ public class ToolDispatcher {
             let permissionResult = permissionChecker.checkPermission(userId, tool.name, args)
 
             if (permissionResult.allowed) {
-                availableTools.add(tool)
+                // P3-T28：agent 主体额外走能力交集 —— 越权工具不应出现在
+                // agent 可见的工具清单里（与执行点保持同一口径）。
+                var capabilityOk = true
+                if (let Some(provider) <- this.agentCapabilityProvider) {
+                    capabilityOk = provider.checkToolCapability(userId, tool.name)
+                }
+                if (capabilityOk) {
+                    availableTools.add(tool)
+                }
             }
         }
 

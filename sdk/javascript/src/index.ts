@@ -375,7 +375,7 @@ export class RuntimeManager {
           fs.copyFileSync(envExampleFile, envFile);
           console.log('Created .env file from .env.example');
         } else if (!fs.existsSync(envFile)) {
-          const defaultEnvContent = `# AgentSkills Runtime Configuration
+          const defaultEnvContent = `# AgentSkills-runtime Configuration
 # This file was auto-generated. Edit as needed.
 
 # Skill Installation Path
@@ -385,7 +385,7 @@ SKILL_INSTALL_PATH=./skills
           console.log('Created default .env file');
         }
         
-        console.log(`AgentSkills Runtime v${version} downloaded successfully from ${mirror.name}!`);
+        console.log(`AgentSkills-runtime v${version} downloaded successfully from ${mirror.name}!`);
         console.log('Note: The runtime reads configuration from the .env file in the release directory.');
         console.log('      Command line arguments are not supported.');
         return true;

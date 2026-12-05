@@ -98,7 +98,7 @@ interface ConfigOptions {
 
 program
   .name('skills')
-  .description('AgentSkills Runtime CLI - Install, manage, and execute AI agent skills')
+  .description('AgentSkills-runtime CLI - Install, manage, and execute AI agent skills')
   .version('0.0.1')
   .option('-u, --api-url <url>', 'API server URL', process.env.SKILL_RUNTIME_API_URL || 'http://127.0.0.1:8080')
   .option('--json', 'Output as JSON', false);

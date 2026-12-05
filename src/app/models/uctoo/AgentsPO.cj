@@ -34,12 +34,6 @@ public class AgentsPO {
         @ORMField['description']
     public var description: Option<String> = None<String>
 
-        @ORMField['skill_name']
-    public var skillName: Option<String> = None<String>
-
-        @ORMField['profile_skills']
-    public var profileSkills: Option<String> = None<String>
-
         @ORMField['status']
     public var status: Option<Int32> = None<Int32>
 
@@ -113,7 +107,7 @@ public class AgentsPO {
     public var aic: Option<String> = None<String>
 
         @ORMField['identity_status']
-    public var identityStatus: String = "none"
+    public var identityStatus: String = ""
 
         @ORMField['aip_registered_at']
     public var aipRegisteredAt: Option<DateTime> = None<DateTime>
@@ -128,7 +122,16 @@ public class AgentsPO {
     public var defaultOutputTypes: Option<String> = None<String>
 
         @ORMField['discoverable']
-    public var discoverable: Bool = true
+    public var discoverable: Bool = false
+
+        @ORMField['skill_name']
+    public var skillName: Option<String> = None<String>
+
+        @ORMField['profile_skills']
+    public var profileSkills: Option<String> = None<String>
+
+        @ORMField['instantiation_policy']
+    public var instantiationPolicy: String = ""
 
     public init() {}
 
@@ -137,8 +140,6 @@ public class AgentsPO {
                 name: String,
                 agentType: String,
                 description: Option<String>,
-                skillName: Option<String>,
-                profileSkills: Option<String>,
                 status: Option<Int32>,
                 config: Option<String>,
                 systemPrompt: Option<String>,
@@ -168,14 +169,15 @@ public class AgentsPO {
                 capabilities: Option<String>,
                 defaultInputTypes: Option<String>,
                 defaultOutputTypes: Option<String>,
-                discoverable: Bool
+                discoverable: Bool,
+                skillName: Option<String>,
+                profileSkills: Option<String>,
+                instantiationPolicy: String
     ) {
                 this.id = id
                 this.name = name
                 this.agentType = agentType
                 this.description = description
-                this.skillName = skillName
-                this.profileSkills = profileSkills
                 this.status = status
                 this.config = config
                 this.systemPrompt = systemPrompt
@@ -206,6 +208,9 @@ public class AgentsPO {
                 this.defaultInputTypes = defaultInputTypes
                 this.defaultOutputTypes = defaultOutputTypes
                 this.discoverable = discoverable
+                this.skillName = skillName
+                this.profileSkills = profileSkills
+                this.instantiationPolicy = instantiationPolicy
     }
 
     /// 序列化为 JsonValue
@@ -215,8 +220,6 @@ public class AgentsPO {
         map.add("name", this.name.toJsonValue())
         map.add("agent_type", this.agentType.toJsonValue())
         map.add("description", optionToJsonValue(this.description))
-        map.add("skill_name", optionToJsonValue(this.skillName))
-        map.add("profile_skills", optionToJsonValue(this.profileSkills))
         map.add("status", optionToJsonValue(this.status))
         map.add("config", optionToJsonValue(this.config))
         map.add("system_prompt", optionToJsonValue(this.systemPrompt))
@@ -247,6 +250,9 @@ public class AgentsPO {
         map.add("default_input_types", optionToJsonValue(this.defaultInputTypes))
         map.add("default_output_types", optionToJsonValue(this.defaultOutputTypes))
         map.add("discoverable", this.discoverable.toJsonValue())
+        map.add("skill_name", optionToJsonValue(this.skillName))
+        map.add("profile_skills", optionToJsonValue(this.profileSkills))
+        map.add("instantiation_policy", this.instantiationPolicy.toJsonValue())
         return JsonObject(map)
     }
 

@@ -185,6 +185,8 @@ import magic.app.routes.uctoo.llm_channel_health.LlmChannelHealthRoute
 import magic.app.controllers.uctoo.llm_channel_health.LlmChannelHealthController
 import magic.app.routes.uctoo.llm_channel_model.LlmChannelModelRoute
 import magic.app.controllers.uctoo.llm_channel_model.LlmChannelModelController
+import magic.app.routes.uctoo.agent_instance.AgentInstanceRoute
+import magic.app.controllers.uctoo.agent_instance.AgentInstanceController
 import magic.app.services.uctoo.{
     EntityService,
     UctooUserService,
@@ -267,7 +269,8 @@ import magic.app.services.uctoo.{
     LlmChannelHealthService,
     LlmChannelModelService,
     LlmChannelService,
-    LlmRouteRuleService,}
+    LlmRouteRuleService,
+    AgentInstanceService,}
 import magic.app.services.crontab.SchedulerService
 
 
@@ -628,6 +631,21 @@ public class AutoRouteConfig {
         ))
         
         // ==================== CRUD 路由配置 ====================
+        // AgentInstance 路由
+        registry.add(RouteEntry(
+            "agent_instance",
+            "/api/v1/uctoo/agent_instance",
+            10,
+            true,
+            { router: Router =>
+                let service = AgentInstanceService()
+                let controller = AgentInstanceController(service)
+                let route = AgentInstanceRoute(router, controller)
+                route.register()
+                route.registerCustomRoutes()
+            }
+        ))
+
         // LlmChannelModel 路由
         registry.add(RouteEntry(
             "llm_channel_model",

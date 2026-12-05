@@ -85,7 +85,7 @@ S2 是 **人机回路门面**：把 AgentSkills-runtime 已实现、但前端零
           │                                │
           ▼                                ▼
 ┌──────────────────────────┐   ┌────────────────────────────────────────────┐
-│  AgentSkills Runtime      │   │  权限与菜单服务 (IAM)                       │
+│  AgentSkills-runtime      │   │  权限与菜单服务 (IAM)                       │
 │  (已部署, 非 S2 改)       │   │  C-024: POST /api/v1/uctoo/permissions/     │
 │  ├ LRT API (C-007~C-010)  │   │          user/menu                         │
 │  │  /long_running_task/*  │   │  RequirePermissionMiddleware               │

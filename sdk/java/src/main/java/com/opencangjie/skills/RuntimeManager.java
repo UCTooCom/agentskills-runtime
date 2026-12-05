@@ -16,7 +16,7 @@ public class RuntimeManager {
     private String baseUrl;
     private static final String DEFAULT_BASE_URL = "http://127.0.0.1:8080/api/v1/uctoo";
     private static final String SDK_VERSION = "0.0.1";
-    private static final String RUNTIME_VERSION = "0.0.30";
+    private static final String RUNTIME_VERSION = "0.0.32";
     private static final String GITHUB_REPO = "UCTooCom/agentskills-runtime";
     private static final String ATOMGIT_REPO = "uctoo/agentskills-runtime";
 
@@ -128,7 +128,7 @@ public class RuntimeManager {
                 }
 
                 createEnvFile();
-                System.out.println("AgentSkills Runtime v" + version + " downloaded successfully from " + mirror.name + "!");
+                System.out.println("AgentSkills-runtime v" + version + " downloaded successfully from " + mirror.name + "!");
                 return true;
             } catch (Exception e) {
                 System.out.println("Mirror " + mirror.name + " failed, trying next...");
@@ -359,7 +359,7 @@ public class RuntimeManager {
                 Files.copy(envExampleFile, envFile);
                 System.out.println("Created .env file from .env.example");
             } else {
-                String defaultEnvContent = "# AgentSkills Runtime Configuration\n" +
+                String defaultEnvContent = "# AgentSkills-runtime Configuration\n" +
                         "# This file was auto-generated. Edit as needed.\n\n" +
                         "# Skill Installation Path\n" +
                         "SKILL_INSTALL_PATH=./skills\n";

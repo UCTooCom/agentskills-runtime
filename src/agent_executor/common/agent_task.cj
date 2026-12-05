@@ -24,6 +24,8 @@ import magic.prompt.Template
 
 import std.collection.{ArrayList, ArrayDeque, HashMap, any, map, collectArray}
 import std.sync.AtomicBool
+import std.convert.*  // Int64.tryParse（工具自身 timeout 的字符串形态）
+import stdx.encoding.json.{JsonValue, JsonInt, JsonString}  // ToolRequest.args 的值类型
 
 /**
  * ToolCallCheckStatus represents the status of a tool call check.
@@ -364,6 +366,151 @@ public open class AgentTask {
     }
 
     /**
+     * L2 工具执行超时兜底（2026-11-28；2026-11-29 改为分档 + 与工具自身 timeout 取大）。
+     *
+     * 把普通工具的 invoke 放进 spawn+Future 并设超时：超时即 cancel 读线程并降级返回
+     * isError=true 的 ToolResponse，避免任何卡死工具（cli_execute psql 交互态、file_search 大文件）
+     * 永久阻塞 invokeTool → agent.chat() → 整个 LRT 首回合。
+     *
+     * 超时上限 = max(档位上限, 工具自身 timeout + 宽限)，再受硬上限约束（见 effectiveToolTimeout）。
+     * 取「较大者」的理由：L2 只兜「永远不返回」的死锁，不该抢工具自己的截止权——
+     * cli_execute 允许模型传 timeout=300 跑构建，旧的固定 120s 会把这类合法长任务砍掉。
+     *
+     * 异常语义：TimeoutException 在此转换为降级响应；其它异常（ToolException / AgentCancelException /
+     * 任意 Exception）原样重抛，交回 doInvokeTool 现有 catch 链处理，保持既有行为不变。
+     */
+    private func invokeToolWithTimeout(tool: Tool, toolRequest: ToolRequest): ToolResponse {
+        let effective = this.effectiveToolTimeout(tool, toolRequest)
+        let tier = this.toolTimeoutTier()
+        let toolFuture: Future<ToolResponse> = spawn {
+            => tool.invoke(toolRequest.args)
+        }
+        try {
+            return toolFuture.get(Duration.second * effective)
+        } catch (ex: TimeoutException) {
+            toolFuture.cancel()
+            LogUtils.warn("Tool `${toolRequest.name}` timed out after ${effective}s (L2 invoke timeout, tier=${tier}), degraded to error observation")
+            return ToolResponse(
+                "Tool `${toolRequest.name}` timed out after ${effective}s " +
+                "(L2 invoke timeout). The tool may still be running; do not rely on its result.",
+                isError: true
+            )
+        }
+    }
+
+    /**
+     * 当前执行所属的档位（normal / chat / lrt）。
+     *
+     * 判定顺序：lrtTaskId 非空 → lrt（回合语义最具体，优先于显式声明位）；
+     * 否则取 AgentRequest.toolInvokeTier（聊天入口显式标记的 chat 档）；
+     * 未声明 → normal（子 agent / 内部执行）。
+     */
+    private func toolTimeoutTier(): String {
+        if (this.request.lrtTaskId.isSome()) {
+            return "lrt"
+        }
+        match (this.request.toolInvokeTier) {
+            case Some(t) => t
+            case None => "normal"
+        }
+    }
+
+    /**
+     * 本次工具调用的实际超时上限（秒）。
+     *
+     * = max(档位上限, 工具自身 timeout + 宽限)，再受硬上限 toolInvokeTimeoutMax 约束。
+     * 档位上限来自 Config.toolInvokeTimeoutFor（三档：normal / chat / lrt）。
+     */
+    private func effectiveToolTimeout(tool: Tool, toolRequest: ToolRequest): Int64 {
+        var effective = Config.toolInvokeTimeoutFor(this.toolTimeoutTier())
+        let own = AgentTask.declaredToolTimeout(tool, toolRequest)
+        if (own > 0) {
+            let candidate = own + Config.toolInvokeTimeoutGrace
+            if (candidate > effective) {
+                effective = candidate
+            }
+        }
+        if (effective > Config.toolInvokeTimeoutMax) {
+            effective = Config.toolInvokeTimeoutMax
+        }
+        effective
+    }
+
+    /**
+     * 工具自己声明的超时秒数（0 表示未声明）。
+     *
+     * 两个来源：
+     * 1. 工具元数据 tool.extra["timeoutSeconds"]——任意工具可显式声明自己的截止时间
+     *    （单位固定为秒），优先级最高；
+     * 2. 工具入参里的 timeout 字段——cli_execute / python_execute 等按「秒」声明
+     *    截止时间的工具（模型可直接传 timeout=600 跑构建）。
+     *
+     * ⚠️ 单位不能想当然：同一个 "timeout" 键在不同工具里单位不同——
+     * cli_execute / python_execute 是**秒**，http_tool 是**毫秒**（默认 30000）。
+     * 毫秒当成秒会把 L2 的上限放大 1000 倍（30 秒的工具被当成 8 小时），
+     * 于是 L2 反而不再兜底。因此这里按工具自己的参数描述判定单位。
+     */
+    private static func declaredToolTimeout(tool: Tool, toolRequest: ToolRequest): Int64 {
+        let declared = tool.extra.get("timeoutSeconds")
+        if (let Some(v) <- declared) {
+            let parsed = AgentTask.parseSeconds(v)
+            if (parsed > 0) {
+                return parsed
+            }
+        }
+        let argTimeout = toolRequest.args.get("timeout")
+        if (let Some(v) <- argTimeout) {
+            let raw = AgentTask.timeoutValueFromJson(v)
+            if (raw > 0) {
+                if (AgentTask.timeoutUnitIsMilliseconds(tool)) {
+                    return raw / 1000
+                }
+                return raw
+            }
+        }
+        0
+    }
+
+    /**
+     * 工具的 timeout 参数单位是否为毫秒。
+     *
+     * 判据是工具**自己**的参数描述——那是单位唯一的声明处
+     * （"Timeout in seconds" / "Optional timeout in milliseconds"）。
+     * 描述缺失或不含单位时按秒处理（多数工具如此，且秒制更保守）。
+     */
+    private static func timeoutUnitIsMilliseconds(tool: Tool): Bool {
+        for (p in tool.parameters) {
+            if (p.name == "timeout") {
+                return p.description.toAsciiLower().contains("millisecond")
+            }
+        }
+        false
+    }
+
+    /**
+     * 从工具入参值里取 timeout 的原始数值（取不到返回 0）。
+     *
+     * 兼容两种形态：JSON 数字（模型按 schema 给的正常形态）与字符串数字。
+     * ⚠️ 返回的是**原始值**，单位由工具自己声明（秒 or 毫秒），
+     * 换算见 declaredToolTimeout。
+     */
+    private static func timeoutValueFromJson(value: JsonValue): Int64 {
+        match (value) {
+            case jInt: JsonInt => jInt.getValue()
+            case jStr: JsonString => AgentTask.parseSeconds(jStr.getValue())
+            case _ => 0
+        }
+    }
+
+    /// 字符串 → 秒数（解析失败返回 0）
+    private static func parseSeconds(raw: String): Int64 {
+        match (Int64.tryParse(raw.trimAscii())) {
+            case Some(n) => n
+            case None => 0
+        }
+    }
+
+    /**
      * Invoke the tool and return the result
      *
      * 返回 ToolResponse 而非纯 String：失败路径必须带上 isError=true，
@@ -393,13 +540,20 @@ public open class AgentTask {
                 return ToolResponse(toolResult)
         }
         // Invoke the tool
+        //
+        // L2 工具超时降级（2026-11-28，见 specs/long-running-task/problem-analysis-20261128-cli-execute-blocked.md）：
+        // 原来的 tool.invoke 是同步直调，任何工具卡死（cli_execute 的 psql 交互态、file_search 大文件）
+        // 都会让 invokeTool 永不返回 → agent.chat() 挂起 → 整个 LRT 首回合静默卡死。
+        // 现在把「普通工具」调用放进 spawn+Future 并设超时；超时即 cancel + 降级返回 isError=true，
+        // 让 ReAct 能继续推进。AgentAsTool 保持原路径（嵌套 agent 有自己的步数/取消控制）。
+        // 注意：spawn 闭包不能捕获可变 var；tool / toolRequest 均为 let，安全。
         let toolResponse = try {
             if (tool is AgentAsTool) {
                 // If the tool is an agent, we invoke the agent
                 this.invokeAgentAsTool(toolRequest, (tool as AgentAsTool).getOrThrow())
             } else {
-                // Normal tool invocation
-                tool.invoke(toolRequest.args)
+                // Normal tool invocation —— 带 L2 超时兜底（见 invokeToolWithTimeout）
+                this.invokeToolWithTimeout(tool, toolRequest)
             }
         } catch (ex: AgentCancelException) {
             throw ex // throw the exception to the upper level to cancel the execution

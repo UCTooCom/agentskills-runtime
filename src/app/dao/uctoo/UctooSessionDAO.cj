@@ -50,7 +50,9 @@ public interface UctooSessionDAO <: RootDAO {
                 ip,
                 auth_provider,
                 deleted_at,
-                creator
+                creator,
+                delegation_id,
+                instance_id
             ) values(
 ${arg(entity.userId)},
                 ${arg(entity.valid)},
@@ -60,7 +62,9 @@ ${arg(entity.userId)},
                 ${arg(entity.ip)},
                 ${arg(entity.authProvider)},
                 ${arg(entity.deletedAt)},
-                ${arg(entity.creator)}
+                ${arg(entity.creator)},
+                ${arg(entity.delegationId)},
+                ${arg(entity.instanceId)}
             )
             returning id
         ''').singleFirst<String>() ?? ""
@@ -75,7 +79,7 @@ ${arg(entity.userId)},
      */
     func findUctooSessionById(id: String): Option<UctooSessionPO> {
         executor.setSql('''
-            select * from uctoo_session where id = ${arg(id)}
+            select user_id, valid, created_at, updated_at, user_agent, ip, auth_provider, id, deleted_at, creator, delegation_id, instance_id from uctoo_session where id = ${arg(id)}
         ''').first<UctooSessionPO>()
     }
 
@@ -96,6 +100,8 @@ ${arg(entity.userId)},
                 auth_provider = ${arg(entity.authProvider)},
                 deleted_at = ${arg(entity.deletedAt)},
                 creator = ${arg(entity.creator)},
+                delegation_id = ${arg(entity.delegationId)},
+                instance_id = ${arg(entity.instanceId)},
                 updated_at = ${arg(DateTime.now())}
             where id = ${arg(entity.id)}
         ''').update
@@ -146,7 +152,7 @@ ${arg(entity.userId)},
      */
     func findAllUctooSessionPage(page: Int64, size: Int64): Pagination<UctooSessionPO> {
         executor.page<UctooSessionPO>('''
-            select * from uctoo_session order by created_at desc
+            select user_id, valid, created_at, updated_at, user_agent, ip, auth_provider, id, deleted_at, creator, delegation_id, instance_id from uctoo_session order by created_at desc
         ''', size, page: page)
     }
 
@@ -159,7 +165,7 @@ ${arg(entity.userId)},
      */
     func findUctooSessionByCreatorPage(creator: String, page: Int64, size: Int64): Pagination<UctooSessionPO> {
         executor.page<UctooSessionPO>('''
-            select * from uctoo_session where creator = ${arg(creator)} order by created_at desc
+            select user_id, valid, created_at, updated_at, user_agent, ip, auth_provider, id, deleted_at, creator, delegation_id, instance_id from uctoo_session where creator = ${arg(creator)} order by created_at desc
         ''', size, page: page)
     }
 
@@ -169,7 +175,7 @@ ${arg(entity.userId)},
      */
     func listAllUctooSession(): ArrayList<UctooSessionPO> {
         executor.setSql('''
-            select * from uctoo_session order by created_at desc
+            select user_id, valid, created_at, updated_at, user_agent, ip, auth_provider, id, deleted_at, creator, delegation_id, instance_id from uctoo_session order by created_at desc
         ''').list<UctooSessionPO>()
     }
 
@@ -179,8 +185,11 @@ ${arg(entity.userId)},
      * @return uctoo_session列表
      */
     func findUctooSessionByIds(ids: ArrayList<String>): ArrayList<UctooSessionPO> {
+        if (ids.isEmpty()) {
+            return ArrayList<UctooSessionPO>()
+        }
         executor.setSql('''
-            select * from uctoo_session where id ${IN(ids)}
+            select user_id, valid, created_at, updated_at, user_agent, ip, auth_provider, id, deleted_at, creator, delegation_id, instance_id from uctoo_session where id ${IN(ids)}
         ''').list<UctooSessionPO>()
     }
 
@@ -219,7 +228,7 @@ ${arg(entity.userId)},
      */
     func findUctooSessionByFilterPage(link: ?String, description: ?String, deletedAt: ?String, page: Int64, size: Int64): Pagination<UctooSessionPO> {
         let sql = StringBuilder()
-        sql.append("select * from uctoo_session where 1=1")
+        sql.append("select user_id, valid, created_at, updated_at, user_agent, ip, auth_provider, id, deleted_at, creator, delegation_id, instance_id from uctoo_session where 1=1")
 
         if (let Some(linkVal) <- link) {
             if (linkVal != "") {
@@ -292,7 +301,7 @@ ${arg(entity.userId)},
      */
     func findUctooSessionByDynamicCondition(whereClause: String, orderByClause: String, page: Int64, size: Int64): Pagination<UctooSessionPO> {
         let sql = StringBuilder()
-        sql.append("select * from uctoo_session")
+        sql.append("select user_id, valid, created_at, updated_at, user_agent, ip, auth_provider, id, deleted_at, creator, delegation_id, instance_id from uctoo_session")
 
         if (!whereClause.isEmpty()) {
             sql.append(" where ${whereClause}")
@@ -348,4 +357,77 @@ ${arg(entity.userId)},
 //#endregion AutoCreateCode
     
     // ========== 定制开发方法（在此区域添加自定义方法）==========
+
+    // ---------- 委托会话（P1-T14，design §3.4）----------
+    // 说明：delegation_id / instance_id 为 P1 增量列，未加入 PO 的 AutoCreateCode 区，
+    //      以避免下次 crudgen 重新生成时把定制字段冲掉。委托行的增删查改全部走本节原生 SQL。
+
+    /**
+     * 插入委托会话行。id 由数据库 gen_random_uuid() 生成（主键不复用 delegation_id）；
+     * ip 为 NOT NULL 且无默认值，调用方必须显式给值（取不到传 "unknown"）。
+     * @return 生成的会话 id，失败返回空串
+     */
+    func insertDelegationSession(
+        userId: String,
+        delegationId: String,
+        instanceId: String,
+        ip: String,
+        userAgent: String
+    ): String {
+        executor.setSql('''
+            insert into uctoo_session(
+                user_id, valid, created_at, updated_at, user_agent, ip,
+                auth_provider, delegation_id, instance_id
+            ) values(
+                ${arg(userId)},
+                ${arg(true)},
+                ${arg(DateTime.now())},
+                ${arg(DateTime.now())},
+                ${arg(userAgent)},
+                ${arg(ip)},
+                ${arg(Int32(0))},
+                ${arg(delegationId)},
+                ${arg(instanceId)}
+            )
+            returning id
+        ''').singleFirst<String>() ?? ""
+    }
+
+    /** 按委托 id 查未删除的会话行（撤销有效性判定用） */
+    func findDelegationSession(delegationId: String): Option<UctooSessionPO> {
+        executor.setSql('''
+            select * from uctoo_session
+            where delegation_id = ${arg(delegationId)} and deleted_at is null
+        ''').first<UctooSessionPO>()
+    }
+
+    /** 列出某人类名下的有效委托行（登出主动清缓存用） */
+    func listActiveDelegationsByUser(userId: String): ArrayList<UctooSessionPO> {
+        executor.setSql('''
+            select * from uctoo_session
+            where user_id = ${arg(userId)}
+              and delegation_id is not null
+              and valid = true
+              and deleted_at is null
+        ''').list<UctooSessionPO>()
+    }
+
+    /** 撤销某委托（置 valid=false，不删行，保留审计链） */
+    func invalidateDelegationById(delegationId: String): Int64 {
+        executor.setSql('''
+            update uctoo_session set valid = false, updated_at = ${arg(DateTime.now())}
+            where delegation_id = ${arg(delegationId)} and deleted_at is null
+        ''').update
+    }
+
+    /** 撤销某人类名下全部有效委托（登出用） */
+    func invalidateDelegationsForUser(userId: String): Int64 {
+        executor.setSql('''
+            update uctoo_session set valid = false, updated_at = ${arg(DateTime.now())}
+            where user_id = ${arg(userId)}
+              and delegation_id is not null
+              and valid = true
+              and deleted_at is null
+        ''').update
+    }
 }

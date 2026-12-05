@@ -152,7 +152,7 @@ async function downloadRuntime(version = RUNTIME_VERSION) {
         fs.copyFileSync(envExampleFile, envFile);
         console.log('Created .env file from .env.example');
       } else if (!fs.existsSync(envFile)) {
-        const defaultEnvContent = `# AgentSkills Runtime Configuration
+        const defaultEnvContent = `# AgentSkills-runtime Configuration
 # This file was auto-generated. Edit as needed.
 
 # Skill Installation Path
@@ -164,7 +164,7 @@ SKILL_INSTALL_PATH=./skills
         console.log('Preserved existing .env file');
       }
       
-      console.log(`AgentSkills Runtime v${version} downloaded successfully from ${mirror.name}!`);
+      console.log(`AgentSkills-runtime v${version} downloaded successfully from ${mirror.name}!`);
       return true;
     } catch (error) {
       console.log(`Mirror ${mirror.name} failed: ${error.message}`);

@@ -1,6 +1,6 @@
 {
     "name": "opencangjie/skills",
-    "description": "PHP SDK for AgentSkills Runtime - Install, manage, and execute AI agent skills with built-in runtime support",
+    "description": "PHP SDK for AgentSkills-runtime - Install, manage, and execute AI agent skills with built-in runtime support",
     "version": "1.0.1",
     "type": "library",
     "keywords": [
@@ -87,7 +87,7 @@
     },
     "extra": {
         "runtime": {
-            "version": "0.0.30",
+            "version": "0.0.32",
             "downloadUrl": "https://atomgit.com/uctoo/agentskills-runtime/releases",
             "platforms": {
                 "win32-x64": "agentskills-runtime-win-x64.tar.gz",

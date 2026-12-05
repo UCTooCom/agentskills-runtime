@@ -1,7 +1,7 @@
 package magic.app.services.sync
 
 import magic.app.services.sync.model.{SyncResult, SyncBatchResult, TriggerSource, SyncStatusSummary, SyncEntityStatus}
-import magic.app.services.sync.status.SyncStatusManager
+import magic.app.services.sync.status.{SyncStatusManager, ConfigSyncStatus, ConfigStatusView}
 import magic.log.LogUtils
 
 public class SyncService {
@@ -61,5 +61,17 @@ public class SyncService {
 
     public func getAgentSkillSummary(): SyncStatusSummary {
         return statusManager.getAgentSkillSummary()
+    }
+
+    // ---------- config 投影状态（T-028 / REQ-007） ----------
+
+    /** 按 env_key 返回 config 单键三态；不存在返回 None。 */
+    public func getConfigStatus(envKey: String): Option<ConfigStatusView> {
+        return ConfigSyncStatus().getConfigStatus(envKey)
+    }
+
+    /** config 全量同步状态汇总。 */
+    public func getConfigSummary(): SyncStatusSummary {
+        return ConfigSyncStatus().getConfigSummary()
     }
 }

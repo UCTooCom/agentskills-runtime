@@ -16,6 +16,12 @@
 | T-010 | 端到端集成测试与验收 | P0 | ⏳ 待开始 | 6h |
 | T-011 | GenUI 与 tiny-robot 版本评估 | P2 | ⏳ 待开始 | 4h |
 | T-012 | `src/mcp-servers/` 迁移计划 | P2 | ⏳ 待开始 | 2h |
+| T-013 | 修复 agent 新开独立浏览器 / 页面工具不可调（T-011 复现，2026-11-21；2026-11-23 根因定位完成） | P0 | 🔍 根因已定位，待修复 | 待评估 |
+| T-014 | 补 `createMcpServer()` 调用 + 启动期 `tools/register` 上报，打通 B 方案前置（2026-11-23） | P0 | ❌ 实测未通过（上报源选错），由 T-016 接续 | 2h |
+| T-015 | PC 客户端零插件 WebMCP 集成（CDP 桥接内嵌页 / WebContentsView，2026-11-23） | P1 | ⏳ 待评估（依赖 T-017 先关闭） | 待评估 |
+| T-016 | 以 `document.modelContext` 为上报源，解除 `createMcpServer` 阻塞 + 登录/工具变更重报（2026-11-23） | P0 | ✅ 实测通过并关闭（21:41 日志：23 工具 / 97 tools/list） | 2h |
+| T-017 | 补 `tool_call` 下行桥，接通 `/events` → `tool-executor` → `/tool-result`（2026-11-23） | P0 | ✅ 实测通过并关闭（21 次 tool-result、0 新增超时） | 2h |
+| T-018 | 页面工具晚注册重报 + crontab 工具元数据/数据返回 + navigate 404 兜底（2026-11-23） | P0 | ✅ 实测通过并关闭（2026-11-24 用户复测：Chrome/Edge 各角色均可 WebMCP 操作） | 3h |
 
 ---
 
@@ -505,8 +511,8 @@ T-012（独立，规划类）
 | `web-admin/web/src/webmcp/pagetool-init.ts` | **新建**。`initializePageTool()` 调 `registerPageAgentTool`，黑名单排除 AI 界面，失败不阻塞启动 | T-006 |
 | `web-admin/web/src/webmcp/entity-tools.ts` | **新建**。`registerEntityWebTools()` 在 `document.modelContext` 注册 `query-entity-list`，直连 `GET /api/v1/uctoo/entity/{pageSize}/{page}`，对 link 做客户端包含匹配兜底 | T-007 |
 | `web-admin/web/src/App.vue` | 引入上述三模块；`onMounted` 调 `initializePageTool()`+`registerEntityWebTools()`+`startToolExecutor()`；`useWebAgentServer` 内恢复 `connectSSE(sessionId)`（加 `VITE_ENABLE_TOOLCALL_SSE` 开关）；`onBeforeUnmount` 停止执行器 | 断点 1 / T-002 / T-003 |
-| `web-admin/web/src/skills/entity-operator/SKILL.md` | 路由 `/database/uctoo/entity` → **`/uctoo/entity`**（与 router 实际路径对齐）；新增"端到端自动操作"示例 | T-007 / T-008 |
-| `web-admin/web/src/skills/uctoo-operator/SKILL.md` | Entity 管理路由同步修正为 `/uctoo/entity` | T-008 |
+| `web-admin/web/src/skills/entity-operator/SKILL.md` | ~~路由 `/database/uctoo/entity` → `/uctoo/entity`~~ **【已作废】**：正确路径是 `/vue-pro/database/uctoo/entity`，当前 SKILL 已按此写好；新增"端到端自动操作"示例 | T-007 / T-008 |
+| `web-admin/web/src/skills/uctoo-operator/SKILL.md` | ~~Entity 管理路由同步修正为 `/uctoo/entity`~~ **【已作废】**：正确路径是 `/vue-pro/database/uctoo/entity` | T-008 |
 
 ## 关键事实（本轮勘察确认，非推测）
 
@@ -516,7 +522,7 @@ T-012（独立，规划类）
 - `ApprovalOptionsCard.vue` 自行监听 `next-sdk:tool-call` 且只处理 `web_request_approval`、自己回传结果 → 执行器对 `web_*` 必须跳过，否则破坏审批流。
 - entity 真实列表接口：`store/models/uctoo/entity.ts` → `GET /api/v1/uctoo/entity/${pageSize}/${page}`，`params` 透传查询参数，带 `Bearer accessToken`。
 - 老 `mcp-servers/entity/tools.ts` 的 `query-entity-list` 走已被移除的 `WebMcpServer` 模式（`createMcpServer` 当前无人调用），**未进入 Agent 工具箱**——本轮改为标准 `document.modelContext.registerTool` 注册。
-- 路由真实路径为 `/uctoo/entity`（router/routes/modules/uctoo.ts:14，父 `/uctoo` + 子 `entity`），SKILL 原写的 `/database/uctoo/entity` 是错的。
+- ~~路由真实路径为 `/uctoo/entity`（router/routes/modules/uctoo.ts:14，父 `/uctoo` + 子 `entity`），SKILL 原写的 `/database/uctoo/entity` 是错的。~~ **【2026-11-24 勘误：此结论已作废，且是导航缺 `/vue-pro` 的源头之一】** 当时看的 `router/routes/modules/uctoo.ts` 静态路由已被菜单驱动路由取代：现网路由由 `permissions` 表父子链（`database`→`uctoo`→`entity`）拼出，root 的 path 是 `VITE_CONTEXT`（`/vue-pro/`），完整路径是 `/vue-pro/database/uctoo/entity`。`/uctoo/entity` 与 `/database/uctoo/entity` 都不含 `/vue-pro`，传给 `navigate_url` 会落到 catch-all 404。真值来源见 uctoo-dev-manual《菜单与动态路由机制》。
 
 ## 状态更新
 
@@ -660,3 +666,280 @@ T-012（独立，规划类）
 - agent 调用 navigate_url 在**当前 tab** 内 router.push 到 /database/uctoo/entity（不再新开浏览器）；
 - 页面挂载后 registerPageTool 触发 toolchange，`useRouteBasedTools` 刷新目录 → agent 可调用 query-entity-list 按 link 查询；
 - 对 localhost:3031 再调 browser_open 返回拒绝提示。
+
+---
+
+## T-013: 修复 agent 不知前端正确地址 / 错误新开浏览器（T-011 复现，2026-11-21）
+
+> **本轮仅记录缺陷，不修复、不编码。** 用户明确要求："这是另外的任务，请先记录下，以后再处理和修复。"
+
+### 现象（用户实测口述）
+Chrome 浏览器以 test1 帐号让 agent 用 WebMCP 工具打开管理后台页面查 entity 数据：
+- agent **新启动了一个浏览器实例**，而非接续用户已登录、已打开的页面；
+- 依次尝试了多个错误地址：`http://localhost:5173/#/uctoo/entity`、`http://localhost:8080/`、`http://localhost:8588/`，均未成功；
+- 正确地址应为 **`http://localhost:3031/`**（web-admin dev server 实际端口），agent 并不知道。
+
+### 界面截图证据（2026-11-21 补充）
+- 文件：`apps/web-admin/src/views/website/assets/img/misc/webmcp_newtab_error.png`
+- 画面：主窗口是已登录的 `localhost:3031/vue-pro/board/home`（左侧菜单含 entity / api / data_access 等，右侧 UCTOO 智能助手面板）；**agent 另起了一个独立的 Chrome 窗口**，内含「新标签页 / localhost / about:blank」多个 tab，当前 tab 地址栏是 `localhost:5173/#/uctoo/entity`，页面显示「无法访问此网站 / localhost 拒绝了我们连接的请求 / ERR_CONNECTION_REFUSED」。
+- 右侧助手面板可见 agent 的 thinking/工具调用痕迹：`Tool: web_fetch`、`url: https://www.baidu.com/...`、`Note content only partially retrieved`。**印证待排查方向 3/4**：agent 走的是 `web_fetch` + 新开浏览器实例路径，而非用户已登录页面内的 `navigate_url`；且访问地址是猜测的错误端口（5173），并不知晓真实前端端口 3031。
+- 定位：与 T-011 复现现象一致，作为修复时的现象参考，本轮不编码。
+
+### 与 T-011 的关系
+T-011（2026-09-25）已记录并落代码修复"agent 新开独立浏览器导致登录态丢失"，三处改动：
+1. `web/src/App.vue` 的 `navigator.modelContext.registerTool` → `document.modelContext ?? navigator.modelContext`（暴露 navigate_url）；
+2. `browser_tool.cj` 的 `browser_open` 加 `isSameOriginAppUrl` 护栏（命中 3031 拒绝）；
+3. `entity-operator/SKILL.md` 禁止 browser_open 打开本应用地址。
+
+**本次实测说明 T-011 的修复未真正生效 / 未覆盖当前链路**——agent 仍走新开浏览器路径，且完全不知道 3031。属回归或修复不完整。
+
+### 待排查方向（留给后续任务，本轮不动）
+1. **正确地址来源**：agent 是否有任何途径拿到前端实际地址？`browser_tool.cj` 的护栏只写死 3031 做"拒绝"，并未把 3031 作为"应访问地址"告知 agent；T-011 的护栏是"堵"不是"疏"。需给 agent 一个可信的"当前应用 base URL"来源（如运行时配置 / 系统提示注入 / 工具返回值）。
+2. **navigate_url 是否真正对 agent 可见**：复核 App.vue 三处注册是否在当前构建产物里生效、`document.modelContext` 桥是否注入；若 agent 工具清单里没有 navigate_url，它必然退化为 browser_open / cli_execute。
+3. **本轮日志旁证**：runtime 日志 `logs/agentskills-runtime-20261121-195859.log` 中，agent 用 `webmcp-cli`（CDP，端口 9222）新起 Chrome 实例并通过 `cli_execute` 尝试导航，未使用页面内 navigate_url；agent 曾输出「`navigate_url` 不在我可调用的工具清单」（见 `:3669` 及 20:05/20:19 段）。
+4. **WebMCP 工具链新通道**：当前 Agent 走的是 `webmcp-cli` + CDP 新开实例路径，与 T-011 当时假设的 `browser_open` 路径可能已不同——需按当前真实调用链重新定位，不能照搬 T-011 结论。
+
+### 验收口径（修复后）
+- agent 明确知道本应用地址为 3031（不需要用户告知）；
+- 在用户已登录的现有 tab 内导航，不新开浏览器实例、不丢登录态；
+- 能到达 /vue-pro/database/uctoo/entity 并按条件查到数据。
+
+### 关联
+- 本缺陷属 `webmcp-agent-web-operation` 工程，与 `agent-rbac-delegation-v1`（会话隔离）是两个独立任务；本轮不在此处编码。
+- 复核中发现的相关日志现象已记入 `specs/agent-rbac-delegation-v1/test-report.md` §3C.1（工具链进入运行态）与 §3D（并发串号，属 RBAC 工程，非本缺陷）。
+
+---
+
+## T-014: 补 `createMcpServer()` 调用 + transport 配对，打通前端 `tools/register` 上报（B 方案前置）
+
+> 2026-11-23 新增并编码。B 方案（agent 直接调用页面工具）验证发现的关键断点。
+> **这是所有零插件路径（A/B/C）的共性前置**。✅ 已编码（App.vue 单文件），待人工 `pnpm build:web` + 复测。
+
+### 任务描述
+
+`mcp-servers/index.ts:33` 的 `createMcpServer()` 在主应用 `App.vue` / `main.ts` 中从未被调用：
+- `registeredTools` Map（`:31`）无填充 → `getRegisteredToolsForBackend()`（`:75`）返回 `[]`
+- `useWebmcpChatRuntime.ts:367` 的 `if (!tools.length) return` 早退 → `:368 tools/register` 永不发出
+- 日志实证：`tools/register` 0 次、`tools/list returning 75 tools` 无页面工具、agent 只用 cli_execute/psql
+
+### 验收标准
+
+- [x] 应用启动链（App.vue onMounted）调用 `createMcpServer()` —— 已编码
+- [x] 启动期独立 `reportFrontendTools()` 用 loginSessionId + token 直发 `tools/register`（不依赖 transport 配对，覆盖悬浮窗入口）—— 已编码
+- [x] （实测项）重编 web 后日志出现 `tools/register` 上报 —— ❌ **未通过**，0 次；见 §8 / T-016
+- [ ] 重编 web 后日志出现 `tools/register` 请求，且后端 `FrontendToolRegistry` 记录工具 —— ❌ 未通过
+- [ ] `tools/list` 返回数 >75，且含 `query-entity-list` / `navigate_url` 等页面工具 —— ❌ 未通过
+- [ ] agent 在对话中能直接调用页面工具（而非 webmcp-cli / psql）完成 entity 查询 —— ❌ 未通过
+- **T-014 判定**：补调用是必要条件但不充分；上报源 `registeredTools` Map 不等于可执行源 `document.modelContext`，且 await 链可静默挂起。由 T-016 接续。
+
+### 实现步骤（供编码轮次参考）
+
+1. 在 `App.vue` onMounted 中 `await createMcpServer()`（注意与 `client.connect` 的先后：先建 server 再 connect）
+2. 将 `clientTransport`（`mcp-servers/index.ts:26` 已导出）传给 `client.connect`（App.vue:425）
+3. 确认 `registerXxxTools(server)` 注册的 `route` 元数据随 `tools/register` 上报
+4. 静态自查（不跑构建），交用户人工 `pnpm build:web` + 复测
+5. 复测通过后再评估 T-013 的浏览器靶子问题是否需要 A 方案（CDP 桥接）
+
+### 相关文件
+
+- `apps/web-admin/src/main.ts` / `App.vue` / `mcp-servers/index.ts`
+- `apps/web-admin/src/lib/webmcp-sdk/packages/next-remoter/src/composable/useWebmcpChatRuntime.ts`
+
+---
+
+## T-015: PC 客户端零插件 WebMCP 集成（CDP 桥接内嵌页）
+
+> 2026-11-23 新增，用户诉求："不让用户装浏览器扩展，只装 PC 客户端就能用 WebMCP 操作已登录页面"。
+> **依赖 T-014 先完成**（上报链是共性前置）。
+
+### 任务描述
+
+当前 `webmcp-cli` 默认 CDP 模式（端口 9222，`~/.webmcp_chrome_profile`）另起独立 Chrome，
+无登录态、无页面工具（只有 `page-agent-tool`）。PC 客户端已内置带登录态的 web-admin
+（Electron 42，`localhost:3031`，`<iframe>` 加载）且自带 polyfill（`main.ts:20`），
+需把 CLI 的操作靶子从独立 Chrome 切换到 PC 内嵌页。
+
+### 验收标准
+
+- [ ] 用户只装 PC 客户端，不装任何浏览器扩展
+- [ ] agent 在 PC 内嵌的已登录 web-admin 中完成页面操作（导航 + 查询 + 卡片呈现）
+- [ ] 不出现另起浏览器 / 被踢到登录页 / 改走 psql 的降级行为
+- [ ] 日志显示 CLI 连接的是 PC 内嵌页 CDP target，且 tools 含页面级工具
+
+### 候选方案（待评估，详见 research.md §7.2）
+
+- **A（推荐主路径）**：Electron 开 `--remote-debugging-port`（`WEBMCP_CDP_PORT`），
+  webmcp-cli 保持 CDP 模式连该端口；iframe 若非独立 target，升级为 `WebContentsView`/`BrowserView`；护栏按模式区分
+- **C（备选）**：Electron 内置 WXT 式 WebSocket bridge，复刻扩展协议
+
+### 相关文件
+
+- `apps/pc-client/electron/main.ts`、`electron/modules/webadmin-server.ts`、`src/components/WebEmbed.vue`
+- `apps/web-admin/src/lib/webmcp-sdk/packages/webmcp-cli/src/browser.ts`
+
+---
+
+## 2026-11-23 任务状态复核说明
+
+- **T-013 状态**：从"仅记录"升级为"根因已定位，待修复" —— 根因分两层：
+  ① 浏览器靶子错（CDP 独立实例，对应 T-015）；② 页面工具上报断链（对应 T-014，是所有路径的共性前置）。
+  原 T-013 验收口径（"agent 知道 3031 + 已登录 tab 导航 + 不新开实例"）调整为：
+  **先由 T-014 让 agent 能直调页面工具（此时无需导航到 3031），T-015 再解决必须导航时的 PC 内嵌页靶子问题。**
+- **本轮未改任何代码、未编译**。B 方案验证结论与根因已写入 `problem-analysis.md §7`、`research.md §7`、
+  `review-vs-opentiny-official.md` 五、`spec.md §10`、`design.md §7`。
+
+---
+
+## 2026-11-23 T-014 实施记录与复测清单
+
+### 改动范围（1 个文件）
+
+`apps/web-admin/src/App.vue`：
+1. 顶部 import 增加 `createMcpServer, getRegisteredToolsForBackend`（`@/mcp-servers`）
+2. 新增 `reportFrontendTools()`：用 `loginSessionId` + localStorage token 直发 MCP `tools/register` 到 `MCP_URL`
+3. onMounted 中 `initializePageTool()` 之后、`startToolExecutor()` 之前：
+   - `await createMcpServer()`（填充 `registeredTools` Map，独立 try/catch）
+   - `await reportFrontendTools()`（启动期上报一次，独立 try/catch）
+
+### 为什么这样改（两个关键设计点）
+
+- **顺序**：`createMcpServer()` 内的 `registerXxxTools(server)` → `server.registerTool` 重写版 → `registeredTools.set()`，
+  必须在首次 `ensureSession()` 之前完成，否则 `getRegisteredToolsForBackend()` 返回空导致早退。
+- **覆盖悬浮窗入口**：原 `tools/register` 只在 `useWebmcpChatRuntime.ensureSession()`（chat 页）里发，
+  悬浮窗 `useTinyRobotChat` 没有该逻辑 → 无 chat 页权限用户（test1）永不触发。
+  后端 `FrontendToolRegistry` 是全局单例（无 session 维度），故启动期上报一次即覆盖两个入口。
+
+### 静态自查（已做，未构建）
+
+- 两个 import 路径（App.vue 用 `@/mcp-servers`、useWebmcpChatRuntime 用相对路径）经真实路径核对指向同一模块 → ESM 单例，Map 同一份
+- `getRegisteredToolsForBackend()` / `createMcpServer()` 均已从 mcp-servers/index.ts 导出
+- 无残留动态 import；try/catch 解耦，上报失败不阻断其它初始化
+- **未运行 `pnpm build:web`**（按约定由用户在独立 cmd 完成）
+
+### 复测清单（用户人工执行）
+
+1. `cd D:/UCT/projects/uctoo && pnpm build:web`，重启 web（runtime 无改动，无需重编）
+2. 浏览器控制台应出现：
+   - `[App] createMcpServer 完成，已注册前端业务工具: ['...', ...]`（非空数组）
+   - `[App] tools/register 上报成功: N 个前端工具`（N>0）
+3. 后端日志（`logs/agentskills-runtime-*.log`）应出现：
+   - `Registered frontend tool to registry: <name>`（多条）
+   - `tools/register completed: N tools registered`
+   - 再次 `tools/list` 返回数 >75，且含 `query-entity-list` / `navigate_url` 等页面工具
+4. 两账号（demo / test1）分别让 agent 用 WebMCP 查 entity 数据：
+   - agent 应直接调用页面工具（如 `query-entity-list`），不再走 webmcp-cli / psql
+   - **注意**：B 方案只解决"agent 有工具可调"；若 agent 仍需 `navigate_url` 到已登录页且走 CDP 独立浏览器，
+     那是 T-015（PC 零插件 / CDP 靶子）范畴，不算 T-014 失败
+
+### 闸口状态
+
+- **T-014：已编码 + 静态自查通过，未构建、未实测** —— 待用户回传上述 1~4 证据后关闭。
+- B 方案成立判据：上述第 2/3/4 项全满足（agent 工具清单出现页面工具并能直接调用）。
+- 若第 2/3 项满足但 agent 仍新开浏览器 → B 方案本身成立，剩余问题归 T-015。
+- 若第 2/3 项不满足 → 回查 createMcpServer 是否被 next-sdk connect 抛错阻断（已加独立 try 兜底，理论上不会发生）。
+
+> **2026-11-23 第二轮实测后更新**：上述假设被证伪 —— 用户重编 web（dist 09:15，确认含 T-014 代码）
+> 后 09:23 runtime 日志中 `tools/register` 仍 0 次。真因不是"connect 抛错没兜底"，
+> 而是上报源选错（Map ≠ modelContext）+ 启动期未登录无重报 + 页面工具晚注册。
+> T-014 关闭失败，转 T-016。证据见 `problem-analysis.md §8` / `research.md §8`。
+
+---
+
+## T-016: 以 `document.modelContext` 为上报源，重做启动/登录/工具变更三条上报时机
+
+> 2026-11-23 新增并编码。T-014 实测失败后的修正任务。
+> **这是 B 方案前置的真正修复**；✅ 已编码（仅 `App.vue`），待人工 `pnpm build:web` + 复测。
+
+### 任务描述
+
+T-014 的 `reportFrontendTools()` 只读 `mcp-servers/index.ts` 的 `registeredTools` Map，
+且被 `await createMcpServer()` 挡在前面。实测 09:23 日志 `tools/register` 0 次，
+agent 继续用 9222 独立 Chrome（`webmcp_operation_fail2.png` / `fail3.png`）。
+
+### 改动范围（1 个文件）
+
+`apps/web-admin/src/App.vue`：
+1. 新增 `normalizeToolSchema()`：polyfill 的 inputSchema JSON 字符串先 parse；无 `type` 的 Zod 形状降级空 schema，避免把 `_def` 图写进 JSON-RPC body。
+2. 新增 `collectReportableTools()`：先取 `getRegisteredToolsForBackend()`（补 route），再用 `document.modelContext.getTools()/listTools()` 按 name 覆盖（真正可执行源）。
+3. 改写 `reportFrontendTools(reason)`：打印 reason / 工具数 / 来源 / sid 前 8 位；无 token 告警；打印 HTTP 状态与响应体前 300 字。
+4. `onMounted`：启动期 `void reportFrontendTools('startup')` 不再 await；`createMcpServer()` 改为后台 `.then()` 补报；保留 `startToolExecutor()`。
+5. `onMounted`：监听 modelContext 的 `toolschanged`（300ms 防抖）重报，覆盖 entity-table 等页面级工具晚注册。
+6. `watch(userStore.username)`：登录态变化后 `void reportFrontendTools('login-change')`，覆盖启动期无 token。
+
+### 验收标准（用户人工实测）
+
+- [ ] 浏览器控制台出现 `[App] tools/register 开始上报(startup): N 个, 来源=mcp-servers.Map(…) + modelContext(…)`，N>0
+- [ ] 控制台出现 `[App] tools/register 上报成功(…)`，无 401/400
+- [ ] runtime 日志出现 `Registered frontend tool to registry: <name>` 与 `tools/register completed: N tools registered`
+- [ ] `tools/list` 返回数 >75，含 `navigate_url` / `query-entity-list` / `page-agent-tool`
+- [ ] agent 在已登录页面直接调用页面工具查询 link 含 open 的数据，不再新开 tab / 9222 实例
+
+### 闸口状态
+
+- **T-016：已实测通过并关闭**（2026-11-23 21:41 日志：2 次 `tools/register` 各 23 工具、`tools/list 97 tools`、agent 直调页面工具且不再新开浏览器）。
+
+---
+
+## T-017: 补 tool_call 下行桥，接通 `/events` → `tool-executor` → `/tool-result`
+
+> T-016 关闭后发现新断点：agent 已能直接调用页面工具，但 4 次 `tool_call` 全部 120s 超时、
+> 0 次 `/tool-result`。证据见 `problem-analysis.md §9` / `research.md §9`。
+
+### 实现清单（已编码，未构建）
+
+1. 新增 `apps/web-admin/src/webmcp/tool-call-bridge.ts`：
+   `dispatchBackendToolCall()` 校验 callId/toolName、有界 Set 去重（1000）、
+   `window.postMessage({type:'next-sdk:tool-call', callId, toolName, input: arguments, route})`。
+2. `tool-executor.ts`：导出 `TOOL_CALL_MSG_TYPE` / `TOOL_RESPONSE_MSG_TYPE`，
+   补"开始执行"与"回传结果"两条 console.info。
+3. `useLrtEvent.ts`：每条 `/events` EventSource 增加 `tool_call` 监听并转交桥。
+4. `eventStream.ts`：在 `lrtOnly` 过滤前处理 `tool_call` 并 `continue`，不影响 chat chunk 翻译。
+5. `App.vue`：旧 `/sse` 的 `tool_call` 处理器改走同一桥，防双通道重复投递。
+
+### 验收标准（用户人工实测）
+
+- [ ] 控制台出现 `[tool-call-bridge] 收到后端 tool_call: {callId, toolName}`（每条工具调用一次）
+- [ ] 紧接着出现 `[tool-executor] 开始执行前端工具` 与 `[tool-executor] 回传工具结果`
+- [ ] runtime 日志出现 `WebMCP tool-result request received`、`Tool result handled: callId=...`
+- [ ] 不再出现 `tool_call timed out`；agent 基于 entity 数据给出 link 含 open 的查询结果
+- [ ] 全程不新开浏览器 tab / 9222 独立实例
+- [ ] demo 与 test1 并发复测：各自的 `tool_call` 只被自己的页面执行（无串号）
+
+### 闸口状态
+
+- **T-017：已实测通过并关闭**（2026-11-23 23:50：21 次 `tool-result handled`、0 次新增 `tool_call timed out`；Edge/test1 通过 `query-entity-list` 拿到真实 entity 数据）。
+
+---
+
+## T-018: 页面工具晚注册重报 + crontab 工具契约 + 导航兜底
+
+> 证据见 `problem-analysis.md §10` / `research.md §10` / `spec.md §13`。
+
+### 实现清单（已编码，未构建）
+
+1. `App.vue`：把工具变更监听从"主 context 的 `toolschanged`"改为
+   "主 context 的 `toolchange` + `navigator.modelContextTesting` 的 `toolschanged`"，300ms 防抖；
+   追加路由变化兜底重报；清理句柄移到 setup 顶层 `onBeforeUnmount`。
+2. `crontab-table.vue`：`query-crontab-list` 支持 `name_contains`（`operator:'contains'`），
+   等待 `handleFetch` 后返回行数据与 total；补 `tools` 元数据（title/description/inputSchema）。
+3. `App.vue:navigate_url`：命中 notFound 时 `await flushRouter(router)` 后重试一次，
+   返回实际落点路径，仍 404 时显式标注。
+4. `uctoo-operator/SKILL.md`：补 v4 列表 URL 形状 `/api/v1/uctoo/<table>/<pageSize>/<page>`。
+
+### 验收标准（用户人工实测）
+
+- [ ] `tools/register` 清单出现 `query-crontab-list`（`tools/list` 数量 >97）
+- [ ] 控制台重报 reason 出现 `toolchange` / `route-change`，不是只有 startup
+- [ ] demo 管理员在 crontab 页问"任务名称包含 test"，agent 不再误判"页面/后端未生成"，能给出含 name/cron/status 的数据
+- [ ] `navigate_url` 到 crontab 不再落 404；若仍 404，返回文本会明确标注
+- [ ] Edge/test1 的 entity 查询回归通过，无串号
+
+### 闸口状态
+
+- **T-018：已实测通过并关闭**（2026-11-24）。用户重编 web（含本轮修复 + 路由 TDZ 修复）后复测：
+  无论 Chrome 还是 Edge、无论管理员还是普通用户，均可正确通过 WebMCP 操作 web 应用，
+  未再出现"页面工具不在清单 / 查不到数据 / 新开独立浏览器"现象。B 方案（agent 直调已登录页面工具）全链路闭环。
+- 2026-11-24 同批修复了 web 白屏：`router/index → constant → 布局 → store → router` 循环依赖
+  导致 `...constant` TDZ（`Cannot access 'constant' before initialization`）。
+  `constant.ts` 与 `aibuilder.ts` 的布局组件改为异步组件断环；该修复是 T-018 能被实测的前置条件。
+- 下一步候选：T-015（PC 零插件 WebMCP 集成）与 `agent-rbac-delegation-v1`（工程目录尚未创建，需先建 SDD）。

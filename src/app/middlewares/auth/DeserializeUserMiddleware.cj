@@ -5,7 +5,9 @@ package magic.app.middlewares.auth
 
 import magic.app.core.http.{HttpRequest, HttpResponse}
 import magic.app.core.middleware.Middleware
-import magic.app.utils.auth.{JWTUtil, CookieUtil}
+// 同包 JWTAuthMiddleware.cj 里另有一个同名 JWTPayload（脚手架残留），
+// 同包符号优先于 import，因此用别名明确指向 utils.auth 的真实 payload 类型。
+import magic.app.utils.auth.{JWTUtil, CookieUtil, JWTPayload as AuthPayload}
 import magic.app.services.uctoo.UctooSessionService
 import magic.log.LogUtils
 
@@ -33,7 +35,9 @@ public class DeserializeUserMiddleware <: Middleware {
         let accessToken = getAccessToken(req)
         let refreshToken = getRefreshToken(req)
 
-        LogUtils.info("DeserializeUserMiddleware", "=== accessToken: ${accessToken} ===")
+        // 脱敏（AC-P1-5 / test-report §8.4）：绝不打印原始 accessToken，
+        // 只记长度 + 指纹，用于把同一次请求在日志里对上号（先例 WebMCPController.maskIdentifier）。
+        LogUtils.info("DeserializeUserMiddleware", "=== accessToken received, len=${accessToken.size}, fingerprint=${accessToken.hashCode().toString()} ===")
 
         if (accessToken.isEmpty()) {
             // 没有Token，继续处理（可能是公开接口）
@@ -47,7 +51,7 @@ public class DeserializeUserMiddleware <: Middleware {
         if (let Some(p) <- payload) {
             // Token有效，设置用户信息
             LogUtils.info("DeserializeUserMiddleware", "=== Token valid, userId: ${p.userId} ===")
-            setUserToLocals(req, p.userId, p.sessionId)
+            setUserToLocals(req, p)
             next()
             return
         }
@@ -135,11 +139,19 @@ public class DeserializeUserMiddleware <: Middleware {
     
     /**
      * 设置用户信息到req.locals
+     *
+     * userId 恒为 RBAC 主体（人类），87 个下游 Controller 零改动；
+     * 委托身份的四个字段单独写入 locals，只有 aty=agent_instance 时非空（T-11）。
+     * 老 token / refresh token 缺这些 claim 时 JWTPayload 字段为空串，
+     * 下游按 actorType 空串走原 RBAC 路径。
      */
-    private func setUserToLocals(req: HttpRequest, userId: String, sessionId: String): Unit {
-        // 设置用户ID和会话ID到locals
-        req.setLocals("userId", userId)
-        req.setLocals("sessionId", sessionId)
+    private func setUserToLocals(req: HttpRequest, payload: AuthPayload): Unit {
+        req.setLocals("userId", payload.userId)
+        req.setLocals("sessionId", payload.sessionId)
+        req.setLocals("agentInstanceId", payload.instanceId)
+        req.setLocals("agentDefId", payload.defId)
+        req.setLocals("actorType", payload.actorType)
+        req.setLocals("delegationId", payload.delegationId)
     }
     
     /**
@@ -168,7 +180,7 @@ public class DeserializeUserMiddleware <: Middleware {
                 cookieUtil.setAccessTokenCookie(res, newAccessToken)
                 
                 // 设置用户信息
-                setUserToLocals(req, p.userId, p.sessionId)
+                setUserToLocals(req, p)
                 
                 LogUtils.info("Token refreshed for user: ${p.userId}")
                 return true

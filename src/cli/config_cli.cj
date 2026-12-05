@@ -115,6 +115,8 @@ public class ConfigCLI {
         }
         let key = args[1]
         let value = args[2]
+        // 经 ConfigService → ConfigWriteGateway.write(source=Cli)：
+        // 真值写 `.env`，`config` 表只存展示投影（敏感键为 `***`）。
         let result = configService.updateConfigByKey(key, value, "cli", "cli")
         if (result.success) {
             getStdOut().writeln("Config ${key} updated successfully")
@@ -130,7 +132,9 @@ public class ConfigCLI {
             return
         }
         let key = args[1]
-        let result = configService.updateConfigByKey(key, "", "cli", "cli")
+        // 真删：`.env` 里的键行被移除 + config 行软删。
+        // 改造前走 updateConfigByKey(key, "")，只是把值写成空串、键行仍在文件里。
+        let result = configService.unsetConfigByKey(key, "cli", "cli")
         if (result.success) {
             getStdOut().writeln("Config ${key} unset successfully")
         } else {
@@ -206,6 +210,10 @@ public class ConfigCLI {
 
         match (direction) {
             case "from-env" =>
+                // 返回来源为重命名后的 `ConfigSyncReport`（字段名不变 ⇒ 输出文案不变，CMP-5）。
+                // T-025 后 config handler 已由 main.cj 注册进 SyncManager，但 CLI 是独立进程：
+                // 它自己没有 SyncManager 实例，切到框架 SyncResult 会改变本命令输出字段（破坏 CMP-5）。
+                // 故保留同包 handler 的投影入口，写值仍一律经 Gateway，不构成旁路。
                 let result = syncHandler.manualSyncFromEnv()
                 getStdOut().writeln("Sync from .env completed: ${result.successCount}/${result.totalCount} succeeded, ${result.failedCount} failed")
                 for (detail in result.details) {
@@ -229,7 +237,7 @@ public class ConfigCLI {
         getStdOut().writeln("  get <key>                       Get config value by env key")
         getStdOut().writeln("  list [--group <group>]          List all configs, optionally filtered by group")
         getStdOut().writeln("  set <key> <value>               Set config value")
-        getStdOut().writeln("  unset <key>                     Unset config value (set to empty)")
+        getStdOut().writeln("  unset <key>                     Unset config value (remove the key from .env)")
         getStdOut().writeln("  export [--format env|json]      Export configs (default: env)")
         getStdOut().writeln("  import --file <path> [--format] Import configs from file")
         getStdOut().writeln("  sync [from-env]                 Sync configs from .env file to database")

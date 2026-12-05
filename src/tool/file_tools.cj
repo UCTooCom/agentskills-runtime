@@ -889,6 +889,12 @@ public class DirectoryCreateTool <: NativeFuncTool {
 
 public class FileSearchTool <: NativeFuncTool {
     public static let NAME = "file_search"
+
+    /// 单文件大小上限（8MB）：超限文件跳过搜索，不读入内存、不做小写化与切片。
+    /// 背景（2026-11-28）：LRT 首回合 agent 用 file_search recursive 扫 sql/ 目录（614MB、
+    /// 含 6 个百 MB 级备份），searchInFile 对每个文件全文读入 + toAsciiLower + split 两次，
+    /// 单文件耗时数秒级，同步 invokeTool 无超时 ⇒ 永久阻塞 runOnce，首回合卡死在 status=1。
+    private static let MAX_SEARCH_FILE_BYTES: Int64 = 8 * 1024 * 1024
     
     public static let DESC = """
     Search for text within files.
@@ -960,13 +966,15 @@ public class FileSearchTool <: NativeFuncTool {
             }
 
             let matches = JsonArray()
+            // 用 ArrayList 装箱跳过计数：Int64 按值传不能在递归里累加，容器是引用语义。
+            let skippedLarge = ArrayList<Int64>()
             let fileInfo = FileInfo(path)
             let searchQuery = if (caseSensitive) { query } else { query.toAsciiLower() }
 
             if (fileInfo.isDirectory()) {
-                FileSearchTool.searchInDirectory(path, searchQuery, recursive, caseSensitive, filePattern, matches)
+                FileSearchTool.searchInDirectory(path, searchQuery, recursive, caseSensitive, filePattern, matches, skippedLarge)
             } else {
-                FileSearchTool.searchInFile(path, searchQuery, caseSensitive, matches)
+                FileSearchTool.searchInFile(path, searchQuery, caseSensitive, matches, skippedLarge)
             }
 
             let result = JsonObject()
@@ -975,6 +983,10 @@ public class FileSearchTool <: NativeFuncTool {
             result.put("query", JsonString(query))
             result.put("matchCount", JsonString(matches.size().toString()))
             result.put("matches", matches)
+            result.put("skippedLargeFiles", JsonString(skippedLarge.size.toString()))
+            if (skippedLarge.size > 0) {
+                LogUtils.info("[FileSearchTool] skipped ${skippedLarge.size} oversized file(s) (>${FileSearchTool.MAX_SEARCH_FILE_BYTES} bytes) in ${pathStr}")
+            }
 
             return result.toJsonString()
         } catch (ex: Exception) {
@@ -989,20 +1001,21 @@ public class FileSearchTool <: NativeFuncTool {
         recursive: Bool,
         caseSensitive: Bool,
         filePattern: String,
-        matches: JsonArray
+        matches: JsonArray,
+        skippedLarge: ArrayList<Int64>
     ): Unit {
         let entries = Directory.readFrom(dirPath)
         for (fileInfo in entries) {
             if (fileInfo.isDirectory()) {
                 if (recursive) {
-                    FileSearchTool.searchInDirectory(fileInfo.path, query, recursive, caseSensitive, filePattern, matches)
+                    FileSearchTool.searchInDirectory(fileInfo.path, query, recursive, caseSensitive, filePattern, matches, skippedLarge)
                 }
             } else {
                 let fileName = fileInfo.path.fileName
                 if (!filePattern.isEmpty() && !DirectoryListTool.matchesPattern(fileName, filePattern)) {
                     continue
                 }
-                FileSearchTool.searchInFile(fileInfo.path, query, caseSensitive, matches)
+                FileSearchTool.searchInFile(fileInfo.path, query, caseSensitive, matches, skippedLarge)
             }
         }
     }
@@ -1011,8 +1024,15 @@ public class FileSearchTool <: NativeFuncTool {
         filePath: Path,
         query: String,
         caseSensitive: Bool,
-        matches: JsonArray
+        matches: JsonArray,
+        skippedLarge: ArrayList<Int64>
     ): Unit {
+        // 大文件守卫：超限直接跳过，不做 readFile/toAsciiLower/split，
+        // 否则单个百 MB 级备份文件就会把同步 invokeTool 阻塞到分钟级。
+        if (FileInfo(filePath).size > FileSearchTool.MAX_SEARCH_FILE_BYTES) {
+            skippedLarge.add(1)
+            return
+        }
         try {
             let content = readFile(filePath)
             let searchContent = if (caseSensitive) { content } else { content.toAsciiLower() }

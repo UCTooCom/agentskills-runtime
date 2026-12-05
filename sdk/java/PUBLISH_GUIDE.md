@@ -20,7 +20,7 @@ gpg --gen-key
 # - 有效期：0（永不过期）
 # - 真实姓名：OpenCangJie Team
 # - 电子邮件：support@opencangjie.com
-# - 注释：AgentSkills Runtime
+# - 注释：AgentSkills-runtime
 # - 密码：设置一个强密码
 ```
 

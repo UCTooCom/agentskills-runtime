@@ -60,7 +60,15 @@ public interface ConfigDAO <: RootDAO {
                 description,
                 display_order,
                 editable,
-                last_synced_at
+                last_synced_at,
+                source_path,
+                sync_status,
+                last_sync_at,
+                declared_value,
+                effective_value,
+                pending_restart,
+                declared_hash,
+                write_source
             ) values(
 ${arg(entity.name)},
                 ${arg(entity.parentId)},
@@ -81,7 +89,15 @@ ${arg(entity.name)},
                 ${arg(entity.description)},
                 ${arg(entity.displayOrder)},
                 ${arg(entity.editable)},
-                ${arg(entity.lastSyncedAt)}
+                ${arg(entity.lastSyncedAt)},
+                ${arg(entity.sourcePath)},
+                ${arg(entity.syncStatus)},
+                ${arg(entity.lastSyncAt)},
+                ${arg(entity.declaredValue)},
+                ${arg(entity.effectiveValue)},
+                ${arg(entity.pendingRestart)},
+                ${arg(entity.declaredHash)},
+                ${arg(entity.writeSource)}
             )
             returning id
         ''').singleFirst<String>() ?? ""
@@ -96,7 +112,7 @@ ${arg(entity.name)},
      */
     func findConfigById(id: String): Option<ConfigPO> {
         executor.setSql('''
-            select id, name, parent_id, component, coalesce("key", '') as "key", value, status, creator, created_at, updated_at, deleted_at, env_key, config_group, config_type, is_sensitive, default_value, validation_rule, description, display_order, editable, last_synced_at from config where id = ${arg(id)}
+            select id, name, parent_id, component, coalesce("key", '') as "key", value, status, creator, created_at, updated_at, deleted_at, env_key, config_group, config_type, is_sensitive, default_value, validation_rule, description, display_order, editable, last_synced_at, source_path, sync_status, last_sync_at, declared_value, effective_value, pending_restart, declared_hash, write_source from config where id = ${arg(id)}
         ''').first<ConfigPO>()
     }
 
@@ -128,6 +144,14 @@ ${arg(entity.name)},
                 display_order = ${arg(entity.displayOrder)},
                 editable = ${arg(entity.editable)},
                 last_synced_at = ${arg(entity.lastSyncedAt)},
+                source_path = ${arg(entity.sourcePath)},
+                sync_status = ${arg(entity.syncStatus)},
+                last_sync_at = ${arg(entity.lastSyncAt)},
+                declared_value = ${arg(entity.declaredValue)},
+                effective_value = ${arg(entity.effectiveValue)},
+                pending_restart = ${arg(entity.pendingRestart)},
+                declared_hash = ${arg(entity.declaredHash)},
+                write_source = ${arg(entity.writeSource)},
                 updated_at = ${arg(DateTime.now())}
             where id = ${arg(entity.id)}
         ''').update
@@ -178,7 +202,7 @@ ${arg(entity.name)},
      */
     func findAllConfigPage(page: Int64, size: Int64): Pagination<ConfigPO> {
         executor.page<ConfigPO>('''
-            select id, name, parent_id, component, coalesce("key", '') as "key", value, status, creator, created_at, updated_at, deleted_at, env_key, config_group, config_type, is_sensitive, default_value, validation_rule, description, display_order, editable, last_synced_at from config order by created_at desc
+            select id, name, parent_id, component, coalesce("key", '') as "key", value, status, creator, created_at, updated_at, deleted_at, env_key, config_group, config_type, is_sensitive, default_value, validation_rule, description, display_order, editable, last_synced_at, source_path, sync_status, last_sync_at, declared_value, effective_value, pending_restart, declared_hash, write_source from config order by created_at desc
         ''', size, page: page)
     }
 
@@ -191,7 +215,7 @@ ${arg(entity.name)},
      */
     func findConfigByCreatorPage(creator: String, page: Int64, size: Int64): Pagination<ConfigPO> {
         executor.page<ConfigPO>('''
-            select id, name, parent_id, component, coalesce("key", '') as "key", value, status, creator, created_at, updated_at, deleted_at, env_key, config_group, config_type, is_sensitive, default_value, validation_rule, description, display_order, editable, last_synced_at from config where creator = ${arg(creator)} order by created_at desc
+            select id, name, parent_id, component, coalesce("key", '') as "key", value, status, creator, created_at, updated_at, deleted_at, env_key, config_group, config_type, is_sensitive, default_value, validation_rule, description, display_order, editable, last_synced_at, source_path, sync_status, last_sync_at, declared_value, effective_value, pending_restart, declared_hash, write_source from config where creator = ${arg(creator)} order by created_at desc
         ''', size, page: page)
     }
 
@@ -201,7 +225,7 @@ ${arg(entity.name)},
      */
     func listAllConfig(): ArrayList<ConfigPO> {
         executor.setSql('''
-            select id, name, parent_id, component, coalesce("key", '') as "key", value, status, creator, created_at, updated_at, deleted_at, env_key, config_group, config_type, is_sensitive, default_value, validation_rule, description, display_order, editable, last_synced_at from config order by created_at desc
+            select id, name, parent_id, component, coalesce("key", '') as "key", value, status, creator, created_at, updated_at, deleted_at, env_key, config_group, config_type, is_sensitive, default_value, validation_rule, description, display_order, editable, last_synced_at, source_path, sync_status, last_sync_at, declared_value, effective_value, pending_restart, declared_hash, write_source from config order by created_at desc
         ''').list<ConfigPO>()
     }
 
@@ -215,7 +239,7 @@ ${arg(entity.name)},
             return ArrayList<ConfigPO>()
         }
         executor.setSql('''
-            select id, name, parent_id, component, coalesce("key", '') as "key", value, status, creator, created_at, updated_at, deleted_at, env_key, config_group, config_type, is_sensitive, default_value, validation_rule, description, display_order, editable, last_synced_at from config where id ${IN(ids)}
+            select id, name, parent_id, component, coalesce("key", '') as "key", value, status, creator, created_at, updated_at, deleted_at, env_key, config_group, config_type, is_sensitive, default_value, validation_rule, description, display_order, editable, last_synced_at, source_path, sync_status, last_sync_at, declared_value, effective_value, pending_restart, declared_hash, write_source from config where id ${IN(ids)}
         ''').list<ConfigPO>()
     }
 
@@ -254,7 +278,7 @@ ${arg(entity.name)},
      */
     func findConfigByFilterPage(link: ?String, description: ?String, deletedAt: ?String, page: Int64, size: Int64): Pagination<ConfigPO> {
         let sql = StringBuilder()
-        sql.append("select id, name, parent_id, component, coalesce(\"key\", '') as \"key\", value, status, creator, created_at, updated_at, deleted_at, env_key, config_group, config_type, is_sensitive, default_value, validation_rule, description, display_order, editable, last_synced_at from config where 1=1")
+        sql.append("select id, name, parent_id, component, coalesce(\"key\", '') as \"key\", value, status, creator, created_at, updated_at, deleted_at, env_key, config_group, config_type, is_sensitive, default_value, validation_rule, description, display_order, editable, last_synced_at, source_path, sync_status, last_sync_at, declared_value, effective_value, pending_restart, declared_hash, write_source from config where 1=1")
 
         if (let Some(linkVal) <- link) {
             if (linkVal != "") {
@@ -327,7 +351,7 @@ ${arg(entity.name)},
      */
     func findConfigByDynamicCondition(whereClause: String, orderByClause: String, page: Int64, size: Int64): Pagination<ConfigPO> {
         let sql = StringBuilder()
-        sql.append("select id, name, parent_id, component, coalesce(\"key\", '') as \"key\", value, status, creator, created_at, updated_at, deleted_at, env_key, config_group, config_type, is_sensitive, default_value, validation_rule, description, display_order, editable, last_synced_at from config")
+        sql.append("select id, name, parent_id, component, coalesce(\"key\", '') as \"key\", value, status, creator, created_at, updated_at, deleted_at, env_key, config_group, config_type, is_sensitive, default_value, validation_rule, description, display_order, editable, last_synced_at, source_path, sync_status, last_sync_at, declared_value, effective_value, pending_restart, declared_hash, write_source from config")
 
         if (!whereClause.isEmpty()) {
             sql.append(" where ${whereClause}")
@@ -385,19 +409,19 @@ ${arg(entity.name)},
 
     func findConfigByEnvKey(envKey: String): Option<ConfigPO> {
         executor.setSql('''
-            select id, name, parent_id, component, coalesce("key", '') as "key", value, status, creator, created_at, updated_at, deleted_at, env_key, config_group, config_type, is_sensitive, default_value, validation_rule, description, display_order, editable, last_synced_at from config where env_key = ${arg(envKey)} and deleted_at is null
+            select id, name, parent_id, component, coalesce("key", '') as "key", value, status, creator, created_at, updated_at, deleted_at, env_key, config_group, config_type, is_sensitive, default_value, validation_rule, description, display_order, editable, last_synced_at, source_path, sync_status, last_sync_at, declared_value, effective_value, pending_restart, declared_hash, write_source from config where env_key = ${arg(envKey)} and deleted_at is null
         ''').first<ConfigPO>()
     }
 
     func findConfigsByGroup(configGroup: String): ArrayList<ConfigPO> {
         executor.setSql('''
-            select id, name, parent_id, component, coalesce("key", '') as "key", value, status, creator, created_at, updated_at, deleted_at, env_key, config_group, config_type, is_sensitive, default_value, validation_rule, description, display_order, editable, last_synced_at from config where config_group = ${arg(configGroup)} and deleted_at is null order by display_order, created_at
+            select id, name, parent_id, component, coalesce("key", '') as "key", value, status, creator, created_at, updated_at, deleted_at, env_key, config_group, config_type, is_sensitive, default_value, validation_rule, description, display_order, editable, last_synced_at, source_path, sync_status, last_sync_at, declared_value, effective_value, pending_restart, declared_hash, write_source from config where config_group = ${arg(configGroup)} and deleted_at is null order by display_order, created_at
         ''').list<ConfigPO>()
     }
 
     func findAllEnvConfigs(): ArrayList<ConfigPO> {
         executor.setSql('''
-            select id, name, parent_id, component, coalesce("key", '') as "key", value, status, creator, created_at, updated_at, deleted_at, env_key, config_group, config_type, is_sensitive, default_value, validation_rule, description, display_order, editable, last_synced_at from config where env_key is not null and deleted_at is null order by config_group, display_order
+            select id, name, parent_id, component, coalesce("key", '') as "key", value, status, creator, created_at, updated_at, deleted_at, env_key, config_group, config_type, is_sensitive, default_value, validation_rule, description, display_order, editable, last_synced_at, source_path, sync_status, last_sync_at, declared_value, effective_value, pending_restart, declared_hash, write_source from config where env_key is not null and deleted_at is null order by config_group, display_order
         ''').list<ConfigPO>()
     }
 

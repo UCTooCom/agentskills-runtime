@@ -162,6 +162,10 @@ public class CrudPluginGenerator {
         sb.append("enabled: true\n")
         sb.append("order: 10\n")
         sb.append("autoRestart: true\n")
+        // 轻量化发布（plugin-lightweight / REQ-LW-004）：本插件独有、宿主 bin/ 不提供的
+        // 仓颉依赖包名列表。位于自动区之外（header 区），重新生成不会被覆盖。
+        // 留空则由 package_release 自动识别构建产物里宿主没有的 DLL 并随包。
+        sb.append("uniqueDeps: []\n")
         sb.append("#region AutoCreateCode\n")
         sb.append("# ↓ 本行以下由 plugingen 自动维护，重新生成会覆盖；表清单与路由随 --tables 累积刷新。\n")
         sb.append("description: L3 进程隔离轨插件 ${name}（${tables.size} 张表）\n")

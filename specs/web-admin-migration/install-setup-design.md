@@ -73,7 +73,7 @@
 <html lang="zh-CN">
 <head>
     <meta charset="UTF-8">
-    <title>AgentSkills Runtime 安装配置</title>
+    <title>AgentSkills-runtime 安装配置</title>
     <link rel="stylesheet" href="install.css">
 </head>
 <body>

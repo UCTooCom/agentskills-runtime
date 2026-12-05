@@ -57,6 +57,22 @@ public class ConfigRoute {
         router.get("/api/v1/uctoo/config/key/:key", controller.getConfigByKey)
         router.post("/api/v1/uctoo/config/key/:key", controller.updateConfigByKey)
 
+        // ---- 管理页写入入口收敛的影子路由（T-014）----
+        //
+        // 这三条路径在自动生成区已有一份注册（`controller.add` / `edit` / `delete`）。
+        // 收敛版（`env_key` 非空走 Gateway）注册在**本区**，而本区由 `register()`
+        // 最先调用 ⇒ 影子路由一定排在自动生成路由之前。
+        //
+        // 生效依据两处一致：
+        // - `Router.match()` 自 routes 列表头部扫描，返回**首个**命中；
+        // - `HTTPServer` 注册到 libRouter 前按 "METHOD|PATH" 去重，**仅保留首次出现**。
+        //
+        // 为什么必须放在自定义区：`//#region AutoCreateCode` 会被 crudgen 增量覆盖，
+        // 收敛逻辑写在自动生成区会被 T-003 的重跑静默冲掉。
+        router.post("/api/v1/uctoo/config/add", controller.addWithEnvBranch)
+        router.post("/api/v1/uctoo/config/edit", controller.editWithEnvBranch)
+        router.post("/api/v1/uctoo/config/del", controller.deleteWithEnvBranch)
+
         return router
     }
 }
